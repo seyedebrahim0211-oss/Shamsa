@@ -173,6 +173,7 @@ public static class UpdateServicePro
 
         // Preserve user settings before launching installer
         ShamsaProSettingsService.CreateBackup();
+        Shamsa.Desktop.SettingsBackups.Create("پیش از به‌روزرسانی به " + release.Version);
         File.WriteAllText(PendingStateFile, JsonSerializer.Serialize(new
         {
             FromVersion = CurrentVersion.ToString(),

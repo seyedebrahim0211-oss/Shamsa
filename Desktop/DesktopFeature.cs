@@ -64,6 +64,7 @@ public static class DesktopFeature
         yield return () => new Fences.FencesModule();
         yield return () => new ControlCenter.ControlCenterModule();
         yield return () => new AutoTheme.AutoThemeModule();
+        yield return () => new HotCorners.HotCornersModule();
         yield return () => new Voice.VoiceModule();
         yield return () => new Personalize.PersonalizeModule();
     }

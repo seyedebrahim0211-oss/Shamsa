@@ -156,10 +156,30 @@ public static class ShellInterop
     /// The foreground app window on <paramref name="targetMonitor"/> is maximised, or (unless
     /// <paramref name="maximisedOnly"/>) reaches into <paramref name="zonePx"/>. Our own windows and the desktop never count.
     /// </summary>
+    private static IntPtr _lastAppForeground, _zTop;
+    private static DateTime _zScan;
+
     public static bool IsAppWindowCovering(IntPtr targetMonitor, Rect zonePx, bool maximisedOnly = false)
     {
         IntPtr fg = NativeMethods.GetForegroundWindow();
-        if (fg == IntPtr.Zero || NativeMethods.IsOwnProcessWindow(fg) || !IsWindowVisible(fg) || IsIconic(fg)) return false;
+        // While one of our own windows has focus (a menu, the studio, a popup, the tray window after a restart) the
+        // app underneath still covers the screen: judge by the last app that had focus instead of popping the bars up.
+        if (fg != IntPtr.Zero && NativeMethods.IsOwnProcessWindow(fg))
+        {
+            fg = _lastAppForeground;
+            if (fg == IntPtr.Zero || !IsWindow(fg) || !IsWindowVisible(fg))
+            {
+                // no app had focus yet (e.g. right after a restart): the topmost app window in z-order on that monitor
+                if ((DateTime.UtcNow - _zScan).TotalSeconds > 1)
+                {
+                    _zScan = DateTime.UtcNow;
+                    _zTop = GetAppWindows().FirstOrDefault(w => !w.IsMinimized && (targetMonitor == IntPtr.Zero || w.Monitor == targetMonitor))?.Hwnd ?? IntPtr.Zero;
+                }
+                fg = _zTop;
+            }
+        }
+        else if (fg != IntPtr.Zero) _lastAppForeground = fg;
+        if (fg == IntPtr.Zero || !IsWindow(fg) || NativeMethods.IsOwnProcessWindow(fg) || !IsWindowVisible(fg) || IsIconic(fg)) return false;
         if (targetMonitor != IntPtr.Zero && MonitorFromWindow(fg, 2) != targetMonitor) return false;
         string cls = NativeMethods.GetClassNameOf(fg);
         if (cls is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd") return false;

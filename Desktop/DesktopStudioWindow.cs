@@ -71,6 +71,8 @@ public sealed class DesktopStudioView : UserControl
         ("apps", "", "ستون و آیکون برنامه‌ها", "app apps icons glass launcher شیشه‌ای سه بعدی آیکون برنامه کاربردی ستون پوشه رنگ مینیمال سنتی"),
         ("layouts", "", "چیدمان‌های شخصی", "layouts profiles monitor undo چیدمان ذخیره گروه ویجت نمایشگر طراحی کار روزانه بازگردانی"),
         ("controlcenter", "", "مرکز کنترل", "control center wifi bluetooth volume brightness وای‌فای صدا روشنایی"),
+        ("hotcorners", "\uE8A9", "گوشه‌های فعال", "hot corners active corner task view گوشه فعال همه پنجره‌ها دسکتاپ"),
+        ("backup", "\uE777", "پشتیبان و بازگردانی", "backup restore settings پشتیبان بازگردانی تنظیمات به‌روزرسانی"),
         ("autotheme", "", "تم خودکار روز و شب", "auto theme dark light sunset تیره روشن غروب"),
         ("clipboard", "", "تاریخچه کلیپ‌بورد", "clipboard history copy کپی کلیپ‌بورد"),
         ("voice", "", "فرمان صوتی فارسی", "voice speech microphone صوتی میکروفون"),
@@ -200,6 +202,10 @@ public sealed class DesktopStudioView : UserControl
                     () => Voice.VoiceStudioPage.Build(_s, Changed)); break;
                 case "plugins": External("افزونه‌های نوار بالا", "فایل‌های JSON ساده در پوشه افزونه‌ها، اجزای تازه به نوار بالا اضافه می‌کنند.",
                     () => Plugins.PluginsStudioPage.Build(_s, Changed)); break;
+                case "hotcorners": External("گوشه‌های فعال", "بردن نشانگر به گوشهٔ صفحه: همهٔ پنجره‌ها، دسکتاپ، جستجو یا مرکز کنترل.",
+                    () => HotCorners.HotCornersModule.BuildStudioPage(_s, Changed)); break;
+                case "backup": External("پشتیبان و بازگردانی", "پشتیبان خودکار پیش از هر به‌روزرسانی و بازگردانی با یک کلیک.",
+                    () => SettingsBackups.BuildStudioPage(SetStatus)); break;
                 case "personalize": BuildPersonalize(); break;
             }
             _scroll.ScrollToTop();

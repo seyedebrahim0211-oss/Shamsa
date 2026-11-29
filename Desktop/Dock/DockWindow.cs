@@ -202,6 +202,7 @@ internal sealed class DockWindow : Window
             _slide.BeginAnimation(TranslateTransform.XProperty, null);
             _slide.BeginAnimation(TranslateTransform.YProperty, null);
             _slide.X = _slide.Y = 0;
+            _root.BeginAnimation(OpacityProperty, null); _root.Opacity = 1;
             _hidden = false;
         }
         RefreshItems(true);
@@ -600,7 +601,9 @@ internal sealed class DockWindow : Window
             _dragItem.View.Opacity = 0.55;
         }
 
-        if (Mag <= 1.001) { _mouseAxis = null; }
+        // Hidden or still rising: no magnification and no name label — otherwise the enlarged icon pokes out above
+        // the screen edge before the dock arrives (a sliver of icon, then the dock).
+        if (Mag <= 1.001 || _hidden || DateTime.UtcNow < _revealDone) { _mouseAxis = null; }
         else
         {
             double axis = Horizontal ? p.X : p.Y;
@@ -963,7 +966,7 @@ internal sealed class DockWindow : Window
             if (_hidden && !_menuOpen && _pressItem == null)
             {
                 _nearSince ??= DateTime.UtcNow;
-                if (DateTime.UtcNow - _nearSince.Value < TimeSpan.FromMilliseconds(300)) return;
+                if (DateTime.UtcNow - _nearSince.Value < TimeSpan.FromMilliseconds(200)) return;
             }
             _nearSince = null;
             _lastNear = DateTime.UtcNow; if (_hidden) SlideTo(false);
@@ -1034,10 +1037,16 @@ internal sealed class DockWindow : Window
         catch { return false; }
     }
 
+    private DateTime _revealDone = DateTime.MinValue;
+
     private void SlideTo(bool hide)
     {
         _hidden = hide;
-        double dist = hide ? EdgeMargin + PlateThickness - 2 : 0;
+        // fully out of sight (no 2px sliver of plate) and faded, so nothing peeks while hidden
+        double dist = hide ? EdgeMargin + PlateThickness + BaseSize * (Mag - 1) + 6 : 0;
+        if (!hide) _revealDone = DateTime.UtcNow.AddMilliseconds(200);
+        _root.BeginAnimation(OpacityProperty, new DoubleAnimation(hide ? 0 : 1, TimeSpan.FromMilliseconds(hide ? 220 : 140)));
+        if (hide) { _label.Visibility = Visibility.Collapsed; _hoverTimer.Stop(); }
         if (Edge is "Top" or "Left") dist = -dist;
         var anim = new DoubleAnimation(dist, TimeSpan.FromMilliseconds(hide ? 260 : 180))
         {

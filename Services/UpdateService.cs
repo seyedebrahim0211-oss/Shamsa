@@ -229,6 +229,7 @@ public static class UpdateService
         if (!await VerifyAsync(full, expected, token))
             throw new InvalidDataException("فایل نصب پس از دانلود تغییر کرده است؛ نصب متوقف شد.");
 
+        Shamsa.Desktop.SettingsBackups.Create("پیش از به‌روزرسانی به " + release.Version);
         WritePendingMarker(release);
         string args = silent
             ? "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /SP- /LOG"

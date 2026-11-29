@@ -243,6 +243,17 @@ public sealed class FencesSettings
     public bool ShowSystemIcons { get; set; } = true;
 }
 
+/// <summary>Actions run when the pointer rests in a corner of the desktop monitor.</summary>
+public sealed class HotCornersSettings
+{
+    public bool Enabled { get; set; } = true;
+    public string TopLeft { get; set; } = "taskview";
+    public string TopRight { get; set; } = "none";
+    public string BottomLeft { get; set; } = "desktop";
+    public string BottomRight { get; set; } = "none";
+    public int DelayMs { get; set; } = 300;
+}
+
 public sealed class AutoThemeSettings
 {
     public bool Enabled { get; set; } = false;
@@ -293,13 +304,14 @@ public sealed class DesktopSettings
     public WidgetsSettings Widgets { get; set; } = new();
     public FencesSettings Fences { get; set; } = new();
     public AutoThemeSettings AutoTheme { get; set; } = new();
+    public HotCornersSettings HotCorners { get; set; } = new();
     public TopBarPluginSettings Plugins { get; set; } = new();
     /// <summary>Dock: live DWM window thumbnails when hovering an app.</summary>
     public bool DockLivePreviews { get; set; } = true;
 
     public void Normalize()
     {
-        Theme ??= new(); TopBar ??= new(); Dock ??= new(); Launcher ??= new(); WindowManager ??= new();
+        Theme ??= new(); TopBar ??= new(); Dock ??= new(); Launcher ??= new(); WindowManager ??= new(); HotCorners ??= new();
         if (LayoutMigration < 1)
         {
             // Older versions left the dock without a reservation: maximised windows went under it.
