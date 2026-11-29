@@ -63,6 +63,95 @@ public sealed class DockSettings
     public bool ReserveSpace { get; set; } = true;  // maximised windows stop above the dock
     /// <summary>Pinned items: executables, .lnk shortcuts, folders or shell URIs.</summary>
     public List<string> Pinned { get; set; } = new();
+    /// <summary>Clicking a pinned folder opens a stack of its newest files instead of Explorer.</summary>
+    public bool FolderStacks { get; set; } = true;
+    /// <summary>How many files a stack shows (4..30).</summary>
+    public int StackItems { get; set; } = 12;
+    /// <summary>"auto" (fan for a few files, grid for more) | "fan" | "grid".</summary>
+    public string StackLayout { get; set; } = "auto";
+    /// <summary>"newest" (modified time) | "name".</summary>
+    public string StackSort { get; set; } = "newest";
+}
+
+/// <summary>One reminder the user typed into the notification center.</summary>
+public sealed class UserReminder
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Text { get; set; } = "";
+    public DateTime At { get; set; } = DateTime.Now.AddHours(1);
+    /// <summary>"none" | "daily" | "weekly".</summary>
+    public string Repeat { get; set; } = "none";
+    public bool Fired { get; set; }
+}
+
+/// <summary>The top bar's bell: Negarkhaneh notices, calendar occasions, prayer times and the user's reminders in one panel.</summary>
+public sealed class NotificationCenterSettings
+{
+    public bool ShowOccasions { get; set; } = true;
+    /// <summary>How many days ahead the occasions list looks (3..30).</summary>
+    public int OccasionDays { get; set; } = 10;
+    /// <summary>A notice the day before a holiday or occasion (once a day after 9:00).</summary>
+    public bool OccasionNotice { get; set; } = true;
+    public List<UserReminder> Reminders { get; set; } = new();
+}
+
+/// <summary>Prayer times in the top bar and the azan reminder.</summary>
+public sealed class PrayerBarSettings
+{
+    public bool ShowInTopBar { get; set; } = true;
+    /// <summary>«۲۵ دقیقه تا اذان مغرب» next to the azan name.</summary>
+    public bool ShowCountdown { get; set; } = false;
+    public bool AdhanReminder { get; set; } = true;
+    /// <summary>Minutes before the azan for the early notice (0 = only at azan time).</summary>
+    public int LeadMinutes { get; set; } = 10;
+    /// <summary>Also a notice at the azan itself.</summary>
+    public bool AtAdhan { get; set; } = true;
+    /// <summary>Optional sound file played with the azan notice (mp3/wav); empty = silent.</summary>
+    public string SoundPath { get; set; } = "";
+}
+
+/// <summary>While a full-screen app (game, video) runs: pause what costs CPU/GPU on the desktop.</summary>
+public sealed class GameModeSettings
+{
+    public bool Enabled { get; set; } = true;
+    public bool PauseWidgets { get; set; } = true;
+    public bool PauseWallpaper { get; set; } = true;
+    public bool PauseDockAnimations { get; set; } = true;
+    /// <summary>Show a small notice when game mode ends.</summary>
+    public bool Notify { get; set; } = false;
+}
+
+/// <summary>A theme from «تم‌های من» assigned to one Windows virtual desktop.</summary>
+public sealed class VirtualDesktopTheme
+{
+    public int Number { get; set; } = 1;     // 1-based Task View order
+    public string Theme { get; set; } = "";  // gallery name
+}
+
+public sealed class VirtualDesktopThemesSettings
+{
+    public bool Enabled { get; set; } = false;
+    public List<VirtualDesktopTheme> Assignments { get; set; } = new();
+    /// <summary>Also change the wallpaper (Windows 11 keeps one per desktop anyway).</summary>
+    public bool IncludeWallpaper { get; set; } = true;
+}
+
+/// <summary>Animated clouds / rain / snow drawn over the wallpaper, following the current weather.</summary>
+public sealed class WeatherWallpaperSettings
+{
+    public bool Enabled { get; set; } = false;
+    /// <summary>10..100 (%): number of drops/flakes and cloud density.</summary>
+    public int Intensity { get; set; } = 60;
+    /// <summary>"" = follow the real weather; clear | clouds | rain | snow | storm | fog = always this (preview).</summary>
+    public string Force { get; set; } = "";
+}
+
+/// <summary>Poem of the day (desktop widget «شعر روز»).</summary>
+public sealed class PoemSettings
+{
+    /// <summary>Read poems from <see cref="SourceUrl"/> (the honarmardomi.ir «ادبیات و شعر» category); the built-in classics are the fallback.</summary>
+    public bool Online { get; set; } = true;
+    public string SourceUrl { get; set; } = Shamsa.Desktop.Widgets.PoemOfDay.DefaultSource;
 }
 
 public sealed class LauncherSettings
@@ -262,6 +351,14 @@ public sealed class AutoThemeSettings
     public string DarkAt { get; set; } = "19:00";
     public bool ApplyToWindows { get; set; } = true;      // HKCU AppsUseLightTheme / SystemUsesLightTheme
     public bool ApplyToShamsa { get; set; } = true;       // Shamsa light/dark glass tint
+    /// <summary>Blend the glass tint (and accent) smoothly through dawn and dusk instead of switching at one moment.</summary>
+    public bool Gradual { get; set; } = false;
+    /// <summary>Glass tint at full day (night = the user's own tint).</summary>
+    public string DayTintHex { get; set; } = "#475569";
+    /// <summary>Accent at full day; empty = keep the accent.</summary>
+    public string DayAccentHex { get; set; } = "";
+    /// <summary>Length of the dawn and the dusk blend (30..180 minutes).</summary>
+    public int TransitionMinutes { get; set; } = 90;
 }
 
 public sealed class TopBarPluginSettings
@@ -306,11 +403,34 @@ public sealed class DesktopSettings
     public AutoThemeSettings AutoTheme { get; set; } = new();
     public HotCornersSettings HotCorners { get; set; } = new();
     public TopBarPluginSettings Plugins { get; set; } = new();
+    public NotificationCenterSettings Notifications { get; set; } = new();
+    public PrayerBarSettings Prayer { get; set; } = new();
+    public GameModeSettings GameMode { get; set; } = new();
+    public VirtualDesktopThemesSettings VirtualDesktops { get; set; } = new();
+    public WeatherWallpaperSettings WeatherWallpaper { get; set; } = new();
+    public PoemSettings Poem { get; set; } = new();
     /// <summary>Dock: live DWM window thumbnails when hovering an app.</summary>
     public bool DockLivePreviews { get; set; } = true;
 
     public void Normalize()
     {
+        Notifications ??= new(); Notifications.Reminders ??= new(); Prayer ??= new(); GameMode ??= new();
+        VirtualDesktops ??= new(); VirtualDesktops.Assignments ??= new(); WeatherWallpaper ??= new(); Poem ??= new();
+        Notifications.Reminders.RemoveAll(r => r == null || string.IsNullOrWhiteSpace(r.Text));
+        foreach (var r in Notifications.Reminders)
+        {
+            if (string.IsNullOrWhiteSpace(r.Id)) r.Id = Guid.NewGuid().ToString("N");
+            if (r.Repeat is not ("none" or "daily" or "weekly")) r.Repeat = "none";
+        }
+        Notifications.OccasionDays = Math.Clamp(Notifications.OccasionDays, 3, 30);
+        Prayer.LeadMinutes = Math.Clamp(Prayer.LeadMinutes, 0, 60);
+        Prayer.SoundPath ??= "";
+        VirtualDesktops.Assignments.RemoveAll(a => a == null || a.Number < 1 || string.IsNullOrWhiteSpace(a.Theme));
+        VirtualDesktops.Assignments = VirtualDesktops.Assignments.GroupBy(a => a.Number).Select(g => g.Last()).OrderBy(a => a.Number).ToList();
+        WeatherWallpaper.Intensity = Math.Clamp(WeatherWallpaper.Intensity, 10, 100);
+        if (WeatherWallpaper.Force is not ("" or "clear" or "clouds" or "rain" or "snow" or "storm" or "fog")) WeatherWallpaper.Force = "";
+        if (string.IsNullOrWhiteSpace(Poem.SourceUrl) || !Uri.TryCreate(Poem.SourceUrl, UriKind.Absolute, out var pu) || pu.Scheme != Uri.UriSchemeHttps)
+            Poem.SourceUrl = Shamsa.Desktop.Widgets.PoemOfDay.DefaultSource;
         Theme ??= new(); TopBar ??= new(); Dock ??= new(); Launcher ??= new(); WindowManager ??= new(); HotCorners ??= new();
         if (LayoutMigration < 1)
         {
@@ -358,6 +478,12 @@ public sealed class DesktopSettings
         TopBar.Height = Math.Clamp(TopBar.Height, 26, 56);
         Dock.IconSize = Math.Clamp(Dock.IconSize, 32, 80);
         Dock.Magnification = Math.Clamp(Dock.Magnification, 100, 200);
+        Dock.StackItems = Math.Clamp(Dock.StackItems, 4, 30);
+        if (Dock.StackLayout is not ("auto" or "fan" or "grid")) Dock.StackLayout = "auto";
+        if (Dock.StackSort is not ("newest" or "name")) Dock.StackSort = "newest";
+        AutoTheme.TransitionMinutes = Math.Clamp(AutoTheme.TransitionMinutes, 30, 180);
+        AutoTheme.DayTintHex = string.IsNullOrWhiteSpace(AutoTheme.DayTintHex) ? "#475569" : AutoTheme.DayTintHex;
+        AutoTheme.DayAccentHex ??= "";
         Launcher.MaxResults = Math.Clamp(Launcher.MaxResults, 4, 15);
         WindowManager.Hotkeys ??= new();
         WindowManager.Gap = Math.Clamp(WindowManager.Gap, 0, 40);

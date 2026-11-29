@@ -626,6 +626,12 @@ internal sealed class DockWindow : Window
     private void StartRendering()
     {
         if (_rendering) return;
+        if (GameMode.GameModeModule.Paused("dock"))
+        {
+            // no per-frame magnification while a game runs: snap every icon back to its base size
+            foreach (var i in _items) { i.Scale = i.TargetScale = 1; if (i.View != null && i.Kind != DockItemKind.Separator) i.View.Width = i.View.Height = BaseSize; }
+            return;
+        }
         _rendering = true;
         CompositionTarget.Rendering += OnRendering;
     }
@@ -787,9 +793,23 @@ internal sealed class DockWindow : Window
         menu.Open(item.View, MenuPlacement());
     }
 
-    private void Launch(DockItem item)
+    private void Launch(DockItem item) => Launch(item, stack: true);
+
+    private void Launch(DockItem item, bool stack)
     {
         if (item.LaunchTarget == null) return;
+        if (stack && item.Kind == DockItemKind.Folder && _s.Dock.FolderStacks && Directory.Exists(item.LaunchTarget))
+        {
+            try
+            {
+                HideThumbnails();
+                _menuOpen = true;
+                _label.Visibility = Visibility.Collapsed;
+                DockStacks.Show(_s, item.LaunchTarget, item.Label, item.View, MenuPlacement(), () => { _menuOpen = false; _lastNear = DateTime.UtcNow; });
+                return;
+            }
+            catch (Exception ex) { _menuOpen = false; AppLog.Warn("Dock stack: " + ex.Message); }
+        }
         try
         {
             if (item.Kind is DockItemKind.Folder or DockItemKind.Trash)
@@ -812,6 +832,7 @@ internal sealed class DockWindow : Window
 
     private void Bounce(DockItem item)
     {
+        if (GameMode.GameModeModule.Paused("dock")) return;
         double amp = -BaseSize * 0.35;
         var anim = new DoubleAnimationUsingKeyFrames { Duration = TimeSpan.FromMilliseconds(900) };
         anim.KeyFrames.Add(new EasingDoubleKeyFrame(amp, KeyTime.FromPercent(0.22), new QuadraticEase { EasingMode = EasingMode.EaseOut }));
@@ -908,7 +929,11 @@ internal sealed class DockWindow : Window
             if (item.Kind == DockItemKind.App && (item.Pin ?? item.Exe) != null)
                 menu.AddItem("", "اجرای نسخه جدید", () => NewInstance(item));
             else if (item.LaunchTarget != null)
-                menu.AddItem("", "باز کردن", () => Launch(item));
+            {
+                    menu.AddItem("", "باز کردن", () => Launch(item, stack: false));
+                if (item.Kind == DockItemKind.Folder && _s.Dock.FolderStacks)
+                    menu.AddItem("\uE8FD", "نمایش پشتهٔ تازه‌ترین فایل‌ها", () => Launch(item, stack: true));
+            }
 
             if (!item.BuiltIn)
             {

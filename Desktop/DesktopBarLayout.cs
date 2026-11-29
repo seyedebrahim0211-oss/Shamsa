@@ -12,7 +12,7 @@ internal static class DesktopBarLayout
     });
 
     internal static string TopBarAppearanceKey(DesktopSettings s) => System.Text.Json.JsonSerializer.Serialize(new
-    { s.TopBar, s.Theme, s.UiFontFamily, s.Plugins, ControlCenter = s.ControlCenter.Enabled });
+    { s.TopBar, s.Theme, s.UiFontFamily, s.Plugins, ControlCenter = s.ControlCenter.Enabled, Prayer = s.Prayer.ShowInTopBar, PrayerCountdown = s.Prayer.ShowCountdown });
 
     internal static string DockEdge(DesktopSettings s)
     {

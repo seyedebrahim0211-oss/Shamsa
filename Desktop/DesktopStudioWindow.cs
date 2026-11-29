@@ -71,6 +71,12 @@ public sealed class DesktopStudioView : UserControl
         ("apps", "", "ستون و آیکون برنامه‌ها", "app apps icons glass launcher شیشه‌ای سه بعدی آیکون برنامه کاربردی ستون پوشه رنگ مینیمال سنتی"),
         ("layouts", "", "چیدمان‌های شخصی", "layouts profiles monitor undo چیدمان ذخیره گروه ویجت نمایشگر طراحی کار روزانه بازگردانی"),
         ("controlcenter", "", "مرکز کنترل", "control center wifi bluetooth volume brightness وای‌فای صدا روشنایی"),
+        ("notifcenter", "\uEA8F", "مرکز اعلان‌ها و اذان", "notification center reminder prayer azan adhan اعلان یادآور اذان اوقات شرعی مناسبت تعطیلات زنگوله"),
+        ("mythemes", "\uE790", "تم‌های من", "my themes theme builder share negar export import تم من ساخت تم اشتراک خروجی گالری"),
+        ("vdesktops", "\uE7C4", "تم دسکتاپ‌های مجازی", "virtual desktop theme wallpaper دسکتاپ مجازی تم جدا میزکار"),
+        ("weatherwall", "\uE753", "پس‌زمینهٔ آب‌وهوا", "weather wallpaper live rain snow cloud آب‌وهوا باران برف ابر پس‌زمینه زنده"),
+        ("poem", "\uE736", "شعر روز", "poem poetry hafez honarmardomi شعر روز حافظ سعدی هنر مردمی"),
+        ("gamemode", "\uE7FC", "حالت بازی", "game mode fullscreen pause بازی تمام‌صفحه توقف"),
         ("hotcorners", "\uE8A9", "گوشه‌های فعال", "hot corners active corner task view گوشه فعال همه پنجره‌ها دسکتاپ"),
         ("backup", "\uE777", "پشتیبان و بازگردانی", "backup restore settings پشتیبان بازگردانی تنظیمات به‌روزرسانی"),
         ("autotheme", "", "تم خودکار روز و شب", "auto theme dark light sunset تیره روشن غروب"),
@@ -204,6 +210,18 @@ public sealed class DesktopStudioView : UserControl
                     () => Plugins.PluginsStudioPage.Build(_s, Changed)); break;
                 case "hotcorners": External("گوشه‌های فعال", "بردن نشانگر به گوشهٔ صفحه: همهٔ پنجره‌ها، دسکتاپ، جستجو یا مرکز کنترل.",
                     () => HotCorners.HotCornersModule.BuildStudioPage(_s, Changed)); break;
+                case "notifcenter": External("مرکز اعلان‌ها و اذان", "اعلان‌ها، مناسبت‌ها، اوقات شرعی و یادآورهای شما در زنگولهٔ نوار بالا؛ یادآور اذان با شهرِ همگام با IP.",
+                    () => Notifications.PrayerBar.BuildStudioPage(_s, Changed, ShowPageLater)); break;
+                case "mythemes": External("تم‌های من", "از ظاهر فعلی تم بساز، در گالری نگه دار و به‌صورت فایل ‎.negar‎ با دیگران به اشتراک بگذار.",
+                    () => Personalize.MyThemes.BuildStudioPage(_s, Changed, SetStatus, ShowPageLater, FlushPending)); break;
+                case "vdesktops": External("تم دسکتاپ‌های مجازی", "هر دسکتاپ مجازی ویندوز، تم و تصویر زمینهٔ خودش.",
+                    () => Personalize.VirtualDesktopThemesModule.BuildStudioPage(_s, Changed)); break;
+                case "weatherwall": External("پس‌زمینهٔ آب‌وهوا", "ابر، باران و برف متحرک روی تصویر زمینه، مطابق هوای شهر شما.",
+                    () => Personalize.WeatherOverlay.BuildStudioPage(_s, Changed)); break;
+                case "poem": External("شعر روز", "هر روز یک شعر روی دسکتاپ، از سایت هنر مردمی یا دیوان‌های کلاسیک.",
+                    () => Widgets.PoemOfDay.BuildStudioPage(_s, Changed)); break;
+                case "gamemode": External("حالت بازی", "در بازی و ویدیوی تمام‌صفحه، ویجت‌ها، پس‌زمینهٔ زنده و انیمیشن‌های داک متوقف می‌شوند.",
+                    () => GameMode.GameModeModule.BuildStudioPage(_s, Changed)); break;
                 case "backup": External("پشتیبان و بازگردانی", "پشتیبان خودکار پیش از هر به‌روزرسانی و بازگردانی با یک کلیک.",
                     () => SettingsBackups.BuildStudioPage(SetStatus)); break;
                 case "personalize": BuildPersonalize(); break;
@@ -426,7 +444,8 @@ public sealed class DesktopStudioView : UserControl
         var items = Card("اجزای نوار");
         items.Children.Add(Toggle("فضاهای کاری (دسکتاپ‌های مجازی ویندوز)", null, t.ShowWorkspaces, v => { t.ShowWorkspaces = v; SetItem(t, "workspaces", v, t.LeftItems); }));
         items.Children.Add(Toggle("عنوان برنامه فعال", null, t.ShowFocusedTitle, v => { t.ShowFocusedTitle = v; SetItem(t, "title", v, t.LeftItems); }));
-        items.Children.Add(Toggle("اعلان‌های نگارخانه", null, t.ShowNotifications, v => t.ShowNotifications = v));
+        items.Children.Add(Toggle("مرکز اعلان‌ها (اعلان‌ها، مناسبت‌ها، یادآورها)", null, t.ShowNotifications, v => t.ShowNotifications = v));
+        items.Children.Add(Toggle("اذان بعدی و اوقات شرعی", "شهر از تنظیمات ویجت‌ها و نشانی IP", _s.Prayer.ShowInTopBar, v => _s.Prayer.ShowInTopBar = v));
         items.Children.Add(Toggle("کنترل پخش رسانه", null, t.ShowMedia, v => { t.ShowMedia = v; SetItem(t, "media", v, t.RightItems); }));
         items.Children.Add(Toggle("مصرف پردازنده و حافظه", null, t.ShowSystemStats, v => { t.ShowSystemStats = v; SetItem(t, "stats", v, t.RightItems); }));
         items.Children.Add(Toggle("شبکه", null, t.ShowNetwork, v => { t.ShowNetwork = v; SetItem(t, "network", v, t.RightItems); }));
@@ -487,6 +506,25 @@ public sealed class DesktopStudioView : UserControl
         c.Children.Add(Toggle("دانلودها و سطل بازیافت", null, d.ShowTrashAndFolders, v => d.ShowTrashAndFolders = v));
         try { c.Children.Add(Dock.DockStudioExtras.DockPreviewToggle(_s, Changed)); } catch (Exception ex) { AppLog.Warn("Dock preview toggle: " + ex.Message); }
         _page.Children.Add(Wrap(c));
+
+        var stacks = Card("پشتهٔ پوشه‌ها", "کلیک روی پوشهٔ پین‌شده (مثل دانلودها) به‌جای اکسپلورر، تازه‌ترین فایل‌هایش را به‌صورت بادبزن یا جدول بالای داک باز می‌کند. کلیک: باز کردن فایل، کلیک راست: نمایش در اکسپلورر.");
+        stacks.Children.Add(Toggle("پشته برای پوشه‌های داک", null, d.FolderStacks, v => d.FolderStacks = v));
+        stacks.Children.Add(Labeled("چیدمان", Combo(new[] { ("auto", "خودکار (بادبزن برای چند فایل)"), ("fan", "بادبزن"), ("grid", "جدول") }, d.StackLayout, v => d.StackLayout = v)));
+        stacks.Children.Add(Labeled("ترتیب", Combo(new[] { ("newest", "تازه‌ترین بالا"), ("name", "بر اساس نام") }, d.StackSort, v => d.StackSort = v)));
+        stacks.Children.Add(SliderRow("تعداد فایل‌ها", 4, 30, d.StackItems, "{0}", v => d.StackItems = v));
+        var addFolder = new Button { Content = "＋ پین کردن پوشه به داک…", Margin = new Thickness(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Left };
+        TryStyle(addFolder, "GhostButton");
+        addFolder.Click += (_, _) =>
+        {
+            var dlg = new Microsoft.Win32.OpenFolderDialog { Multiselect = true };
+            if (dlg.ShowDialog(Window.GetWindow(this)) == true)
+            {
+                foreach (var f in dlg.FolderNames) if (!d.Pinned.Contains(f, StringComparer.OrdinalIgnoreCase)) d.Pinned.Add(f);
+                Changed(); ShowPageLater();
+            }
+        };
+        stacks.Children.Add(addFolder);
+        _page.Children.Add(Wrap(stacks));
 
         var pins = Card("موارد پین‌شده", "ترتیب را با فلش‌ها عوض کن.");
         var list = new StackPanel();

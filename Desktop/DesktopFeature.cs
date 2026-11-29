@@ -55,6 +55,7 @@ public static class DesktopFeature
 
     private static IEnumerable<Func<IDesktopModule>> ModuleFactories()
     {
+        yield return () => new GameMode.GameModeModule();
         yield return () => new TopBar.TopBarModule();
         yield return () => new Dock.DockModule();
         yield return () => new Launcher.LauncherModule();
@@ -67,6 +68,8 @@ public static class DesktopFeature
         yield return () => new HotCorners.HotCornersModule();
         yield return () => new Voice.VoiceModule();
         yield return () => new Personalize.PersonalizeModule();
+        yield return () => new Notifications.NotificationCenterModule();
+        yield return () => new Personalize.VirtualDesktopThemesModule();
     }
 
     public static bool IsActive => DesktopSettingsStore.Current.Enabled && Modules.Any(m => m.IsRunning);

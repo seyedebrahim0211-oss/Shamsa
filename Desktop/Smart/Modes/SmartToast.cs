@@ -29,6 +29,7 @@ public static class SmartToast
             if (Recent.Count >= 30) Recent.Dequeue();
             Recent.Enqueue(new Notice(DateTime.Now, title, body));
         }
+        try { Notifications.NotificationLog.Add(title, body, glyph); } catch (Exception ex) { AppLog.Warn("Notice log: " + ex.Message); }
         try
         {
             Close();

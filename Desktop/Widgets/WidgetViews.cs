@@ -19,6 +19,7 @@ public static class WidgetViews
         ("world", "ساعت جهانی", ""),
         ("poster", "ساعت دیواری فارسی", ""),
         ("clock", "ساعت", ""),
+        ("poem", "شعر روز", "\uE736"),
     };
 
     public static string TitleOf(string kind) => Kinds.FirstOrDefault(k => k.Kind == kind).Title ?? kind;
@@ -31,6 +32,7 @@ public static class WidgetViews
         "note" => (240, 220),
         "poster" => (330, 200),
         "clock" => (280, 150),
+        "poem" => (340, 230),
         _ => (260, 220),
     };
 
@@ -80,6 +82,7 @@ public static class WidgetViews
         "poster" => new PosterClock(s),
         "clock" => new ClockWidget(s.Widgets),
         "world" => new WorldClock(s.Widgets),
+        "poem" => new PoemOfDay.PoemWidget(s),
         _ => Text("ویجت ناشناخته"),
     };
 
@@ -201,8 +204,7 @@ public static class WidgetViews
         {
             _s = s;
             _timer.Tick += (_, _) => Render();
-            Loaded += (_, _) => _timer.Start();
-            Unloaded += (_, _) => _timer.Stop();
+            GameMode.GameModeModule.BindTimer(this, _timer, onResume: Render);
             Render();
         }
 
@@ -278,8 +280,7 @@ public static class WidgetViews
         {
             _s = s;
             _timer.Tick += (_, _) => _ = LoadAsync();
-            Loaded += (_, _) => { if (_s.Widgets.WeatherOnline) { _timer.Start(); _ = LoadAsync(); } };
-            Unloaded += (_, _) => _timer.Stop();
+            GameMode.GameModeModule.BindTimer(this, _timer, () => _s.Widgets.WeatherOnline, () => _ = LoadAsync());
             if (!s.Widgets.WeatherOnline)
             {
                 Children.Add(Glyph("", 30, DesktopTheme.MutedBrush));
@@ -399,7 +400,7 @@ public static class WidgetViews
             }
             var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             timer.Tick += (_, _) => Tick();
-            Loaded += (_, _) => { Tick(); timer.Start(); }; Unloaded += (_, _) => timer.Stop(); Tick();
+            GameMode.GameModeModule.BindTimer(this, timer, onResume: Tick); Tick();
         }
     }
 
@@ -424,8 +425,7 @@ public static class WidgetViews
             _date.TextAlignment = TextAlignment.Center;
             Children.Add(_date);
             _timer.Tick += (_, _) => Tick();
-            Loaded += (_, _) => _timer.Start();
-            Unloaded += (_, _) => _timer.Stop();
+            GameMode.GameModeModule.BindTimer(this, _timer, onResume: Tick);
             Tick();
         }
 
@@ -453,7 +453,7 @@ public static class WidgetViews
                         list.Children.Add(Text(label + "   " + D(TimeZoneInfo.ConvertTime(instant, z).ToString("HH:mm")), 15));
             }
             var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
-            timer.Tick += (_, _) => Tick(); Loaded += (_, _) => { Tick(); timer.Start(); }; Unloaded += (_, _) => timer.Stop();
+            timer.Tick += (_, _) => Tick(); GameMode.GameModeModule.BindTimer(this, timer, onResume: Tick);
         }
     }
 

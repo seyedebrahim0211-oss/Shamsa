@@ -139,6 +139,7 @@ internal sealed class TopBarView : Border
             if (tray >= 0) right.Insert(tray, "controlcenter"); else right.Add("controlcenter");
         }
         if (t.ShowNotifications && !Has("notifications")) right.Add("notifications");
+        if (_s.Prayer.ShowInTopBar && !Has("prayer")) { if (center.Contains("clock")) center.Add("prayer"); else right.Insert(0, "prayer"); }
         if (_s.Plugins.Enabled && !Has("plugins"))
         {
             var positions = Plugins.TopBarPluginHost.Instance.Active.Select(p => p.Definition.Position).ToHashSet();
@@ -178,6 +179,7 @@ internal sealed class TopBarView : Border
         "controlcenter" when _s.ControlCenter.Enabled => ControlCenterItem(),
         "launcher" => LauncherItem(),
         "notifications" when _s.TopBar.ShowNotifications => NoticesItem(),
+        "prayer" when _s.Prayer.ShowInTopBar => PrayerItem(),
         "workspaces" when _s.TopBar.ShowWorkspaces => WorkspacesItem(),
         "title" when _s.TopBar.ShowFocusedTitle => TitleItem(),
         "clock" => ClockItem(),
@@ -427,33 +429,82 @@ internal sealed class TopBarView : Border
         _calendarPopup.IsOpen = true;
     }
 
+    private Popup? _noticePopup, _prayerPopup;
+
+    /// <summary>The bell: opens the unified notification center (notices, occasions, prayer, reminders). A dot shows unread notices.</summary>
     private FrameworkElement NoticesItem()
     {
+        var bell = Icon("\uEA8F");
+        var dot = new System.Windows.Shapes.Ellipse { Width = 7, Height = 7, Fill = DesktopTheme.AccentBrush(_s), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 4, -3, 0), Visibility = Visibility.Collapsed };
+        var host = new Grid(); host.Children.Add(bell); host.Children.Add(dot);
         Border chip = null!;
-        chip = Chip(Icon(""), () =>
+        chip = Chip(host, () =>
         {
-            var menu = new ContextMenu { FlowDirection = FlowDirection.RightToLeft, FontFamily = DesktopTheme.Font };
-            var history = Smart.Modes.SmartToast.History();
-            if (history.Length == 0) menu.Items.Add(new MenuItem { Header = "در این اجرا اعلانی ثبت نشده است", IsEnabled = false });
-            foreach (var notice in history)
-            {
-                var labels = new StackPanel { MaxWidth = 320 };
-                labels.Children.Add(Text(D(notice.Created.ToString("HH:mm")) + "   " + notice.Title));
-                var body = Text(notice.Body, true); body.TextWrapping = TextWrapping.Wrap; labels.Children.Add(body);
-                menu.Items.Add(new MenuItem { Header = labels });
-            }
-            if (history.Length > 0)
-            {
-                var clear = new MenuItem { Header = "پاک کردن تاریخچه" };
-                clear.Click += (_, _) => Smart.Modes.SmartToast.ClearHistory(); menu.Items.Add(clear);
-            }
-            var windows = new MenuItem { Header = "اعلان‌های ویندوز" };
-            windows.Click += (_, _) => Open("ms-actioncenter:"); menu.Items.Add(windows);
-            menu.PlacementTarget = chip; menu.IsOpen = true;
-        }, "اعلان‌های نگارخانه");
+            if (_noticePopup is { IsOpen: true }) { _noticePopup.IsOpen = false; return; }
+            bool top = !string.Equals(_s.TopBar.Position, "Bottom", StringComparison.OrdinalIgnoreCase);
+            var popup = new Popup { PlacementTarget = chip, Placement = top ? PlacementMode.Bottom : PlacementMode.Top, AllowsTransparency = true, StaysOpen = false, PopupAnimation = PopupAnimation.Fade };
+            popup.Child = new Notifications.NotificationCenterPanel(DesktopSettingsStore.Current, () => popup.IsOpen = false);
+            _noticePopup = popup;
+            popup.IsOpen = true;
+            dot.Visibility = Visibility.Collapsed;
+        }, "مرکز اعلان‌ها: اعلان‌ها، مناسبت‌ها، اوقات شرعی و یادآورها");
+        int lastUnread = -1;
+        _updaters.Add(() =>
+        {
+            int unread = Notifications.NotificationLog.Unread;
+            if (unread == lastUnread) return;
+            lastUnread = unread;
+            dot.Visibility = unread > 0 ? Visibility.Visible : Visibility.Collapsed;
+        });
         return chip;
     }
 
+    /// <summary>Next azan («مغرب ۱۷:۰۲»); click shows today's times.</summary>
+    private FrameworkElement PrayerItem()
+    {
+        var icon = Icon("\uE708", IconSz - 3);
+        icon.Margin = new Thickness(0, 0, 5, 0);
+        icon.Foreground = DesktopTheme.AccentBrush(_s);
+        var text = Text();
+        text.FlowDirection = FlowDirection.RightToLeft;
+        Border chip = null!;
+        chip = Chip(Row(icon, text), () =>
+        {
+            if (_prayerPopup is { IsOpen: true }) { _prayerPopup.IsOpen = false; return; }
+            bool top = !string.Equals(_s.TopBar.Position, "Bottom", StringComparison.OrdinalIgnoreCase);
+            var s = DesktopSettingsStore.Current;
+            var panel = new StackPanel { Width = 300 };
+            panel.Children.Add(new TextBlock { Text = "اوقات شرعی " + Widgets.WidgetCityData.ShortName(Widgets.CityClock.Resolve(s.Widgets).City) + " — به وقت " + Smart.Modes.PrayerClock.ZoneName(s.Widgets), Foreground = DesktopTheme.TextBrush, FontWeight = FontWeights.SemiBold, Margin = new Thickness(2, 0, 2, 6), TextWrapping = TextWrapping.Wrap });
+            panel.Children.Add(Notifications.PrayerBar.TodayGrid(s, compact: true));
+            var settings = new TextBlock { Text = "تنظیمات اذان و یادآور ›", Foreground = DesktopTheme.AccentBrush(s), Margin = new Thickness(2, 8, 2, 0), Cursor = Cursors.Hand };
+            var popup = new Popup { PlacementTarget = chip, Placement = top ? PlacementMode.Bottom : PlacementMode.Top, AllowsTransparency = true, StaysOpen = false, PopupAnimation = PopupAnimation.Fade };
+            settings.MouseLeftButtonUp += (_, e) => { e.Handled = true; popup.IsOpen = false; DesktopEvents.RequestStudio("notifcenter"); };
+            panel.Children.Add(settings);
+            popup.Child = new Border
+            {
+                Child = panel, Padding = new Thickness(12), Margin = new Thickness(10), CornerRadius = new CornerRadius(Math.Max(10, s.Theme.CornerRadius)),
+                Background = DesktopTheme.GlassBrush(s, 1.45), BorderBrush = DesktopTheme.BorderBrush(s), BorderThickness = new Thickness(1),
+                FlowDirection = FlowDirection.RightToLeft, Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 20, ShadowDepth = 3, Opacity = 0.4 }
+            };
+            System.Windows.Documents.TextElement.SetFontFamily(popup.Child, DesktopTheme.Font);
+            _prayerPopup = popup;
+            popup.IsOpen = true;
+        });
+        string lastKey = "";
+        _updaters.Add(() =>
+        {
+            var now = _state.Now;
+            string key = now.ToString("yyyyMMddHHmm") + _s.Widgets.City + _s.Widgets.Latitude + _s.Widgets.PrayerMethod;
+            if (key == lastKey) return;
+            lastKey = key;
+            var next = Smart.Modes.PrayerClock.Next(_s.Widgets);
+            chip.Visibility = next == null ? Visibility.Collapsed : Visibility.Visible;
+            if (next == null) return;
+            text.Text = Notifications.PrayerBar.ChipText(next.Name, next.AtCity, next.Remaining, _s.Prayer.ShowCountdown);
+            SetTip(chip, $"{Smart.Modes.PrayerClock.Duration(next.Remaining)} تا اذان {Notifications.PrayerBar.Short(next.Name)}\nکلیک: اوقات شرعی امروز");
+        });
+        return chip;
+    }
     private FrameworkElement MediaItem()
     {
         var title = Text();

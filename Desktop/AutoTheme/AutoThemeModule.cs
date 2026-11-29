@@ -30,6 +30,7 @@ public sealed class AutoThemeModule : IDesktopModule
         public int? AppsUseLightTheme { get; set; }
         public int? SystemUsesLightTheme { get; set; }
         public string? GlassTintHex { get; set; }
+        public string? AccentHex { get; set; }
     }
 
     private static string OriginalsFile => Path.Combine(AppPaths.DataDir, "autotheme-originals.json");
@@ -144,10 +145,11 @@ public sealed class AutoThemeModule : IDesktopModule
             bool schedule = ScheduleSaysLight(s, DateTime.Now);
             if (_override.HasValue && _overrideScheduleState != schedule) _override = null; // schedule moved on
             bool light = _override ?? schedule;
+            if (s.AutoTheme.Gradual && s.AutoTheme.ApplyToShamsa) ApplyGradual(s, _override);
             if (_applied == light) return;
             SaveOriginalsOnce(s);
             if (s.AutoTheme.ApplyToWindows) WriteWindowsLight(light);
-            if (s.AutoTheme.ApplyToShamsa) ApplyShamsaTint(light);
+            if (s.AutoTheme.ApplyToShamsa && !s.AutoTheme.Gradual) ApplyShamsaTint(light);
             _applied = light;
             AppLog.Info("Auto theme → " + (light ? "light" : "dark"));
         }
@@ -170,6 +172,33 @@ public sealed class AutoThemeModule : IDesktopModule
         DesktopSettingsStore.Save(s);
     }
 
+    /// <summary>Gradual mode: tint (and accent) follow the daylight factor in 5 % steps; a manual toggle pins full day/night.</summary>
+    private static void ApplyGradual(DesktopSettings s, bool? manual)
+    {
+        var now = DateTime.Now;
+        var (rise, set) = GradualTheme.SunFor(s, now);
+        double f = manual is bool m ? (m ? 1 : 0)
+            : GradualTheme.Quantize(GradualTheme.DayFactor(now, rise, set, TimeSpan.FromMinutes(s.AutoTheme.TransitionMinutes)));
+        CurrentDayFactor = f;
+        SaveOriginalsOnce(s);
+        var o = LoadOriginals();
+        var current = DesktopSettingsStore.Current;
+        string nightTint = o?.GlassTintHex ?? current.Theme.GlassTintHex;
+        string tint = GradualTheme.Blend(nightTint, s.AutoTheme.DayTintHex, f);
+        string accent = current.Theme.AccentHex;
+        if (!string.IsNullOrWhiteSpace(s.AutoTheme.DayAccentHex))
+            accent = GradualTheme.Blend(o?.AccentHex ?? current.Theme.AccentHex, s.AutoTheme.DayAccentHex, f);
+        if (string.Equals(current.Theme.GlassTintHex, tint, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(current.Theme.AccentHex, accent, StringComparison.OrdinalIgnoreCase)) return;
+        var copy = current.Clone();
+        copy.Theme.GlassTintHex = tint;
+        copy.Theme.AccentHex = accent;
+        DesktopSettingsStore.Save(copy);
+    }
+
+    /// <summary>Last daylight factor applied in gradual mode (0 night … 1 day), or null.</summary>
+    public static double? CurrentDayFactor { get; private set; }
+
     private static void SaveOriginalsOnce(DesktopSettings s)
     {
         try
@@ -180,7 +209,8 @@ public sealed class AutoThemeModule : IDesktopModule
             {
                 AppsUseLightTheme = k?.GetValue("AppsUseLightTheme") as int?,
                 SystemUsesLightTheme = k?.GetValue("SystemUsesLightTheme") as int?,
-                GlassTintHex = string.Equals(s.Theme.GlassTintHex, LightTint, StringComparison.OrdinalIgnoreCase) ? null : s.Theme.GlassTintHex
+                GlassTintHex = string.Equals(s.Theme.GlassTintHex, LightTint, StringComparison.OrdinalIgnoreCase) ? null : s.Theme.GlassTintHex,
+                AccentHex = s.Theme.AccentHex
             };
             Directory.CreateDirectory(AppPaths.DataDir);
             File.WriteAllText(OriginalsFile, JsonSerializer.Serialize(o));
@@ -206,13 +236,15 @@ public sealed class AutoThemeModule : IDesktopModule
                 if (o.SystemUsesLightTheme is int b) k.SetValue("SystemUsesLightTheme", b, RegistryValueKind.DWord);
             }
             BroadcastThemeChange();
-            if (o.GlassTintHex != null)
             {
                 var cur = DesktopSettingsStore.Current;
-                if (!string.Equals(cur.Theme.GlassTintHex, o.GlassTintHex, StringComparison.OrdinalIgnoreCase))
+                bool tint = o.GlassTintHex != null && !string.Equals(cur.Theme.GlassTintHex, o.GlassTintHex, StringComparison.OrdinalIgnoreCase);
+                bool accent = o.AccentHex != null && !string.Equals(cur.Theme.AccentHex, o.AccentHex, StringComparison.OrdinalIgnoreCase);
+                if (tint || accent)
                 {
                     var s = cur.Clone();
-                    s.Theme.GlassTintHex = o.GlassTintHex;
+                    if (tint) s.Theme.GlassTintHex = o.GlassTintHex!;
+                    if (accent) s.Theme.AccentHex = o.AccentHex!;
                     DesktopSettingsStore.Save(s);
                 }
             }
