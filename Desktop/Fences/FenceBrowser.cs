@@ -37,7 +37,7 @@ internal sealed class FenceBrowser : DockPanel
         else if (host != null) host.OpenAppFolder = "";
         _entries = items.Select(i => (i, LauncherIndex.Normalize(i.Name))).ToArray();
         _limit = host?.VisibleLimit ?? PageSize;
-        _plate = FenceIconArt.Plate(settings.Fences.IconStyle, AppIconArt.DesktopAccent(settings));
+        _plate = settings.Fences.BareIcons ? null : FenceIconArt.Plate(settings.Fences.IconStyle, AppIconArt.DesktopAccent(settings));
         _search.Text = host?.Query ?? "";
         _search.Visibility = host?.SearchOpen == true ? Visibility.Visible : Visibility.Collapsed;
         AutomationProperties.SetName(_search, "جست‌وجو در " + group.Title);

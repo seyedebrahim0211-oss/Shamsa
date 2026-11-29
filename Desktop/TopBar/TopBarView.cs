@@ -20,6 +20,38 @@ internal sealed class TopBarView : Border
     private string _appearance;
     private readonly List<Action> _updaters = new();
     private Popup? _calendarPopup;
+    private bool _maximized;
+
+    /// <summary>
+    /// While an app is maximised the bar becomes one solid, edge-to-edge strip (like a menu bar): no wallpaper
+    /// or widgets peeking through the gaps of the floating style, no rounded corners against the app.
+    /// </summary>
+    public void SetMaximized(bool on)
+    {
+        if (_maximized == on) return;
+        _maximized = on;
+        ApplyChrome();
+    }
+
+    private void ApplyChrome()
+    {
+        var t = _s.TopBar;
+        bool top = !string.Equals(t.Position, "Bottom", StringComparison.OrdinalIgnoreCase);
+        double r = Math.Min(_s.Theme.CornerRadius, t.Height / 2.0);
+        if (_maximized)
+        {
+            var c = DesktopTheme.GlassBrush(_s).Color; c.A = 0xF4;
+            var solid = new SolidColorBrush(c); solid.Freeze();
+            Background = solid;
+            BorderThickness = top ? new Thickness(0, 0, 0, 1) : new Thickness(0, 1, 0, 0);
+            CornerRadius = new CornerRadius(0);
+            return;
+        }
+        Background = t.Islands ? Brushes.Transparent : DesktopTheme.GlassBrush(_s);
+        BorderThickness = t.Islands ? new Thickness(0) : top ? new Thickness(0, 0, 0, 1) : new Thickness(0, 1, 0, 0);
+        // Corners only on the inner edge so the bar sits flush against the screen edge.
+        CornerRadius = top ? new CornerRadius(0, 0, r * 0.5, r * 0.5) : new CornerRadius(r * 0.5, r * 0.5, 0, 0);
+    }
 
     public TopBarView(DesktopSettings settings, TopBarState state)
     {
@@ -73,11 +105,8 @@ internal sealed class TopBarView : Border
         var t = _s.TopBar;
         bool top = !string.Equals(t.Position, "Bottom", StringComparison.OrdinalIgnoreCase);
         double r = Math.Min(_s.Theme.CornerRadius, t.Height / 2.0);
-        Background = t.Islands ? Brushes.Transparent : DesktopTheme.GlassBrush(_s);
         BorderBrush = DesktopTheme.BorderBrush(_s);
-        BorderThickness = t.Islands ? new Thickness(0) : top ? new Thickness(0, 0, 0, 1) : new Thickness(0, 1, 0, 0);
-        // Corners only on the inner edge so the bar sits flush against the screen edge.
-        CornerRadius = top ? new CornerRadius(0, 0, r * 0.5, r * 0.5) : new CornerRadius(r * 0.5, r * 0.5, 0, 0);
+        ApplyChrome();
         Height = t.Height;
 
         var grid = new Grid { FlowDirection = FlowDirection.LeftToRight, Margin = new Thickness(6, 0, 6, 0) };

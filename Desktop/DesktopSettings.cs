@@ -23,6 +23,8 @@ public sealed class TopBarSettings
     public string Position { get; set; } = "Top";        // Top | Bottom
     public int Height { get; set; } = 34;                // 26..56 (DIP)
     public bool ReserveSpace { get; set; } = true;       // AppBar: maximised windows stop below it
+    /// <summary>Slide up while an app is maximised (it then gets the whole screen); rest the pointer on the top edge to bring it back.</summary>
+    public bool SmartHide { get; set; } = true;
     public bool AllMonitors { get; set; } = false;
     public bool AutoHideOnFullscreen { get; set; } = true;
     public bool ShowWorkspaces { get; set; } = true;
@@ -51,12 +53,14 @@ public sealed class DockSettings
     public int Magnification { get; set; } = 150;        // 100 (off)..200 (%)
     public bool AutoHide { get; set; } = false;
     public bool HideOnFullscreen { get; set; } = true;
+    /// <summary>Slide away while the active window is maximised or overlaps the dock (apps then use the whole screen).</summary>
+    public bool SmartHide { get; set; } = true;
     public bool ShowRunningIndicators { get; set; } = true;
     public bool ShowWindowCount { get; set; } = true;
     public bool ShowLabelsOnHover { get; set; } = true;
     public bool GroupWindowsByApp { get; set; } = true;
     public bool ShowTrashAndFolders { get; set; } = true;
-    public bool ReserveSpace { get; set; } = false;
+    public bool ReserveSpace { get; set; } = true;  // maximised windows stop above the dock
     /// <summary>Pinned items: executables, .lnk shortcuts, folders or shell URIs.</summary>
     public List<string> Pinned { get; set; } = new();
 }
@@ -220,6 +224,8 @@ public sealed class FenceDefinition
 public sealed class FencesSettings
 {
     public bool AvoidOverlap { get; set; } = true;
+    /// <summary>Each item shows only its own icon, lifted in 3D and lit in the theme colour — no tile, no border.</summary>
+    public bool BareIcons { get; set; } = true;
     public bool Enabled { get; set; } = false;
     public List<FenceDefinition> Fences { get; set; } = new();
     public bool RollUpOnTitleClick { get; set; } = true;
@@ -261,6 +267,8 @@ public sealed class DesktopSettings
     public bool Enabled { get; set; } = false;
     /// <summary>Hide the Windows taskbar while the Shamsa top bar or dock is running (always restored on exit).</summary>
     public bool HideWindowsTaskbar { get; set; } = false;
+    /// <summary>One-time fixes for older settings files (1 = the top bar and the dock reserve their space).</summary>
+    public int LayoutMigration { get; set; }
     /// <summary>Monitor (Screen.DeviceName, e.g. \\.\DISPLAY2) for fences, widgets, dock and top bar; empty = Windows primary.</summary>
     public string DisplayDevice { get; set; } = "";
     /// <summary>Id of the last whole-desktop theme applied from «حالت‌های آماده» (for the ✓ mark).</summary>
@@ -292,6 +300,15 @@ public sealed class DesktopSettings
     public void Normalize()
     {
         Theme ??= new(); TopBar ??= new(); Dock ??= new(); Launcher ??= new(); WindowManager ??= new();
+        if (LayoutMigration < 1)
+        {
+            // Older versions left the dock without a reservation: maximised windows went under it.
+            Dock.ReserveSpace = true; TopBar.ReserveSpace = true;
+            LayoutMigration = 1;
+        }
+        if (LayoutMigration < 2) { Dock.SmartHide = true; LayoutMigration = 2; }
+        if (LayoutMigration < 3) { (Fences ??= new()).BareIcons = true; LayoutMigration = 3; }
+        if (LayoutMigration < 4) { TopBar.SmartHide = true; LayoutMigration = 4; }
         ControlCenter ??= new(); AppRules ??= new(); Layouts ??= new(); Clipboard ??= new(); Voice ??= new();
         // Renamed app: the old wake word becomes the new short one (users who chose their own word keep it).
         if (Voice.WakeWord is "شمسا" or "shamsa") Voice.WakeWord = "نگار";

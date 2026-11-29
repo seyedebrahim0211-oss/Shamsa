@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 using System.Windows.Controls;
 using Shamsa.Desktop.Widgets;
 
@@ -66,7 +66,8 @@ public static class FencesStudioPage
             style.Items.Add(new ComboBoxItem { Content = label, Tag = id });
         style.SelectedItem = style.Items.Cast<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == f.IconStyle) ?? style.Items[0];
         style.SelectionChanged += (_, _) => { if (style.SelectedItem is ComboBoxItem { Tag: string id }) { f.IconStyle = id; changed(); } };
-        look.Children.Add(StudioUi.Labeled("سبک آیکون‌ها", style));
+        look.Children.Add(StudioUi.Toggle("آیکون خالص سه‌بعدی (بدون کاشی و حاشیه، با سایه و نور رنگ تم)", f.BareIcons, v => f.BareIcons = v, changed));
+        look.Children.Add(StudioUi.Labeled("سبک آیکون‌ها (وقتی آیکون خالص خاموش است)", style));
         look.Children.Add(StudioUi.Toggle("فقط گروه‌ها نمایش داده شوند (آیکون‌های ویندوز پشت گروه‌ها پنهان شوند)", f.HideDesktopIcons, v => f.HideDesktopIcons = v, changed));
         look.Children.Add(StudioUi.Muted("فایل‌ها جابه‌جا یا حذف نمی‌شوند؛ فقط نمای آیکون‌های ویندوز پنهان می‌شود و با خاموش کردن گروه‌ها، خروج یا «بازگردانی دسکتاپ» فوراً برمی‌گردد. گروه «پوشه‌ها و سایر» هر چیزی را که در گروه دیگری نیست نشان می‌دهد."));
         look.Children.Add(StudioUi.Toggle("نمایش «این رایانه»، «سطل بازیافت» و… در گروه «سایر»", f.ShowSystemIcons, v => f.ShowSystemIcons = v, changed));

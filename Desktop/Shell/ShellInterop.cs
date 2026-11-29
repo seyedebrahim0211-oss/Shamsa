@@ -152,6 +152,22 @@ public static class ShellInterop
         return (R(mi.rcMonitor), R(mi.rcWork));
     }
 
+    /// <summary>
+    /// The foreground app window on <paramref name="targetMonitor"/> is maximised, or (unless
+    /// <paramref name="maximisedOnly"/>) reaches into <paramref name="zonePx"/>. Our own windows and the desktop never count.
+    /// </summary>
+    public static bool IsAppWindowCovering(IntPtr targetMonitor, Rect zonePx, bool maximisedOnly = false)
+    {
+        IntPtr fg = NativeMethods.GetForegroundWindow();
+        if (fg == IntPtr.Zero || NativeMethods.IsOwnProcessWindow(fg) || !IsWindowVisible(fg) || IsIconic(fg)) return false;
+        if (targetMonitor != IntPtr.Zero && MonitorFromWindow(fg, 2) != targetMonitor) return false;
+        string cls = NativeMethods.GetClassNameOf(fg);
+        if (cls is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd") return false;
+        if (IsZoomed(fg)) return true;
+        if (maximisedOnly || zonePx.IsEmpty || !GetWindowRect(fg, out var r)) return false;
+        return new Rect(r.Left, r.Top, r.Width, r.Height).IntersectsWith(zonePx);
+    }
+
     /// <summary>True while a full-screen app, game, presentation or video runs on the window's monitor.</summary>
     public static bool IsFullscreenAppActive(IntPtr targetMonitor = default)
     {
@@ -162,6 +178,9 @@ public static class ShellInterop
         string cls = NativeMethods.GetClassNameOf(fg);
         if (cls is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd") return false;
         if (SHQueryUserNotificationState(out int state) == 0 && state == 3) return true;
+        // A maximised window is not a full-screen game/video: with the bars smart-hidden it spans (almost) the whole
+        // monitor, and treating it as full screen would hide the bars for good instead of letting them slide back.
+        if (IsZoomed(fg)) return false;
         if (!GetWindowRect(fg, out var r)) return false;
         var (mon, _) = GetMonitorRects(current);
         return !mon.IsEmpty && r.Left <= mon.Left && r.Top <= mon.Top && r.Right >= mon.Right && r.Bottom >= mon.Bottom;
@@ -197,7 +216,11 @@ public static class ShellInterop
 
     // ------------------------------------------------------------------ AppBar (reserve screen space)
 
-    private const uint ABM_NEW = 0, ABM_REMOVE = 1, ABM_QUERYPOS = 2, ABM_SETPOS = 3;
+    private const uint ABM_NEW = 0, ABM_REMOVE = 1, ABM_QUERYPOS = 2, ABM_SETPOS = 3, ABM_GETSTATE = 4, ABM_SETSTATE = 10;
+    private const int ABS_AUTOHIDE = 1;
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern uint RegisterWindowMessage(string name);
+    /// <summary>Broadcast when Explorer (re)creates the taskbar: every AppBar registration was lost.</summary>
+    public static readonly int WM_TASKBARCREATED = (int)RegisterWindowMessage("TaskbarCreated");
     public const uint ABE_LEFT = 0, ABE_TOP = 1, ABE_RIGHT = 2, ABE_BOTTOM = 3;
     internal const int AppBarCallback = 0x8000 + 0x5A, AppBarPositionChanged = 1;
     private static readonly HashSet<IntPtr> RegisteredBars = new();
@@ -249,6 +272,32 @@ public static class ShellInterop
         return rect;
     }
 
+    /// <summary>
+    /// Forget what we think is registered, so the next <see cref="RegisterAppBar"/> sends ABM_NEW and ABM_SETPOS
+    /// again. Needed when Windows dropped the bar: the no-op cache above would otherwise skip the renegotiation
+    /// forever and maximised windows would keep sliding under the bar.
+    /// </summary>
+    public static void ForgetAppBar(Window window)
+    {
+        IntPtr hwnd = new WindowInteropHelper(window).Handle;
+        lock (RegisteredBars) { RegisteredBars.Remove(hwnd); GrantedBars.Remove(hwnd); }
+    }
+
+    /// <summary>True when the monitor work area really leaves <paramref name="thicknessPx"/> free on that edge.</summary>
+    public static bool IsSpaceReserved(IntPtr monitor, uint edge, int thicknessPx)
+    {
+        var (mon, work) = GetMonitorRects(monitor);
+        if (mon.IsEmpty || work.IsEmpty) return true;
+        double need = thicknessPx - 2;
+        return edge switch
+        {
+            ABE_TOP => work.Top - mon.Top >= need,
+            ABE_BOTTOM => mon.Bottom - work.Bottom >= need,
+            ABE_LEFT => work.Left - mon.Left >= need,
+            _ => mon.Right - work.Right >= need,
+        };
+    }
+
     public static void UnregisterAppBar(Window window)
     {
         IntPtr hwnd = new WindowInteropHelper(window).Handle;
@@ -274,6 +323,77 @@ public static class ShellInterop
 
     private static IntPtr _hiddenTaskbar;
     private static string MarkerFile => Path.Combine(AppPaths.DataDir, "taskbar-hidden.flag");
+    /// <summary>The taskbar auto-hide state from before we hid it (restored with the taskbar).</summary>
+    private static string StateFile => Path.Combine(AppPaths.DataDir, "taskbar-state.flag");
+
+    /// <summary>
+    /// A hidden taskbar still reserves its strip: maximised windows stop 48px short of the bottom and the dock floats
+    /// above an empty gap. While hidden it is switched to auto-hide, which frees the space.
+    /// </summary>
+    private static void FreeTaskbarSpace()
+    {
+        try
+        {
+            var main = FindWindow("Shell_TrayWnd", null);
+            if (main == IntPtr.Zero) return;
+            var q = new APPBARDATA { cbSize = Marshal.SizeOf<APPBARDATA>(), hWnd = main };
+            int state = (int)SHAppBarMessage(ABM_GETSTATE, ref q);
+            if ((state & ABS_AUTOHIDE) != 0) return; // already auto-hide (the user's own choice) — nothing to undo later
+            if (!File.Exists(StateFile)) File.WriteAllText(StateFile, state.ToString());
+            q.lParam = new IntPtr(state | ABS_AUTOHIDE);
+            SHAppBarMessage(ABM_SETSTATE, ref q);
+        }
+        catch (Exception ex) { AppLog.Warn("Taskbar auto-hide: " + ex.Message); }
+    }
+
+    // Explorer shows the taskbar again after an auto-hide change (and on some shell events): keep it hidden.
+    private static System.Threading.Timer? _hideGuard;
+
+    private static void StartHideGuard()
+    {
+        _hideGuard?.Dispose();
+        _hideGuard = new System.Threading.Timer(_ =>
+        {
+            var h = _hiddenTaskbar;
+            if (h != IntPtr.Zero && IsWindow(h) && IsWindowVisible(h)) ShowWindow(h, SW_HIDE);
+        }, null, 150, 400);
+    }
+
+    private static void StopHideGuard() { _hideGuard?.Dispose(); _hideGuard = null; }
+
+    /// <summary>More than <paramref name="thicknessPx"/> is reserved on that edge (e.g. the taskbar strip is still there).</summary>
+    public static bool IsSpaceOverReserved(IntPtr monitor, uint edge, int thicknessPx)
+    {
+        var (mon, work) = GetMonitorRects(monitor);
+        if (mon.IsEmpty || work.IsEmpty) return false;
+        double extra = thicknessPx + 8;
+        return edge switch
+        {
+            ABE_TOP => work.Top - mon.Top > extra,
+            ABE_BOTTOM => mon.Bottom - work.Bottom > extra,
+            ABE_LEFT => work.Left - mon.Left > extra,
+            _ => mon.Right - work.Right > extra,
+        };
+    }
+
+    private static void RestoreTaskbarSpace()
+    {
+        try
+        {
+            if (!File.Exists(StateFile)) return;
+            if (int.TryParse(File.ReadAllText(StateFile).Trim(), out int state))
+            {
+                var main = FindWindow("Shell_TrayWnd", null);
+                if (main != IntPtr.Zero)
+                {
+                    var q = new APPBARDATA { cbSize = Marshal.SizeOf<APPBARDATA>(), hWnd = main, lParam = new IntPtr(state) };
+                    SHAppBarMessage(ABM_SETSTATE, ref q);
+                }
+            }
+            File.Delete(StateFile);
+        }
+        catch (Exception ex) { AppLog.Warn("Taskbar auto-hide restore: " + ex.Message); }
+    }
 
     public static bool IsTaskbarHidden => _hiddenTaskbar != IntPtr.Zero;
 
@@ -309,15 +429,19 @@ public static class ShellInterop
                 Directory.CreateDirectory(AppPaths.DataDir);
                 File.WriteAllText(MarkerFile, "device:" + name);
                 _hiddenTaskbar = target;
+                FreeTaskbarSpace();
                 ShowWindow(target, SW_HIDE);
+                StartHideGuard();
             }
             catch (Exception ex) { AppLog.Warn("Taskbar hide: " + ex.Message); }
             return;
         }
         try
         {
+            StopHideGuard();
             if (_hiddenTaskbar != IntPtr.Zero && IsWindow(_hiddenTaskbar)) ShowWindow(_hiddenTaskbar, SW_SHOWNA);
             _hiddenTaskbar = IntPtr.Zero;
+            RestoreTaskbarSpace();
             if (!File.Exists(MarkerFile)) return;
             string marker = File.ReadAllText(MarkerFile);
             foreach (var hwnd in TaskbarWindows())
@@ -337,7 +461,7 @@ public static class ShellInterop
     {
         try
         {
-            if (File.Exists(MarkerFile)) SetWindowsTaskbarHidden(false);
+            if (File.Exists(MarkerFile) || File.Exists(StateFile)) SetWindowsTaskbarHidden(false);
         }
         catch { }
     }

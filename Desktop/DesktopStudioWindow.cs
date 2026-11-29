@@ -412,6 +412,7 @@ public sealed class DesktopStudioView : UserControl
         c.Children.Add(Toggle("نوار سه‌بخشی شناور", "کنترل‌ها در سه قاب شیشه‌ای جدا نمایش داده شوند.", t.Islands, v => t.Islands = v));
         c.Children.Add(SliderRow("ارتفاع", 26, 56, t.Height, "{0}px", v => t.Height = v));
         c.Children.Add(Toggle("رزرو فضا", "پنجره‌های بزرگ‌شده زیر نوار نمی‌روند", t.ReserveSpace, v => t.ReserveSpace = v));
+        c.Children.Add(Toggle("پنهان‌شدن هوشمند", "برنامهٔ تمام‌صفحه کل صفحه را می‌گیرد و نوار بالا کنار می‌رود؛ نشانگر را لحظه‌ای روی لبهٔ بالا نگه دار تا برگردد", t.SmartHide, v => t.SmartHide = v));
         c.Children.Add(Toggle("روی همه نمایشگرها", null, t.AllMonitors, v => t.AllMonitors = v));
         c.Children.Add(Toggle("پنهان در حالت تمام‌صفحه (بازی، فیلم، ارائه)", null, t.AutoHideOnFullscreen, v => t.AutoHideOnFullscreen = v));
         _page.Children.Add(Wrap(c));
@@ -472,6 +473,7 @@ public sealed class DesktopStudioView : UserControl
         c.Children.Add(Toggle("پنهان شدن خودکار", "با بردن موس به لبه صفحه ظاهر می‌شود", d.AutoHide, v => d.AutoHide = v));
         c.Children.Add(Toggle("پنهان در حالت تمام‌صفحه", null, d.HideOnFullscreen, v => d.HideOnFullscreen = v));
         c.Children.Add(Toggle("رزرو فضا", null, d.ReserveSpace, v => d.ReserveSpace = v));
+        c.Children.Add(Toggle("پنهان‌شدن هوشمند", "وقتی پنجره‌ای تمام‌صفحه است یا روی داک می‌آید، داک کنار می‌رود و برنامه کل صفحه را می‌گیرد؛ با بردن نشانگر به لبهٔ پایین برمی‌گردد", d.SmartHide, v => d.SmartHide = v));
         c.Children.Add(Toggle("نقطه برنامه‌های در حال اجرا", null, d.ShowRunningIndicators, v => d.ShowRunningIndicators = v));
         c.Children.Add(Toggle("شمارش پنجره‌ها", null, d.ShowWindowCount, v => d.ShowWindowCount = v));
         c.Children.Add(Toggle("نام برنامه هنگام اشاره", null, d.ShowLabelsOnHover, v => d.ShowLabelsOnHover = v));

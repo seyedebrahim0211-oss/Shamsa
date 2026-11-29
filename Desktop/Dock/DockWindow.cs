@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -127,7 +127,7 @@ internal sealed class DockWindow : Window
         };
         _placeTimer.Tick += (_, _) => { _placeTimer.Stop(); if (IsLoaded) Place(); };
         DpiChanged += (_, e) => { _dpi = e.NewDpi.DpiScaleX; SchedulePlace(); };
-        _refreshTimer.Tick += (_, _) => RefreshItems(false);
+        _refreshTimer.Tick += (_, _) => { RefreshItems(false); GuardAppBar(); };
         void DisplayChanged(object? sender, EventArgs args) => Dispatcher.BeginInvoke(SchedulePlace);
         if (!preview) Microsoft.Win32.SystemEvents.DisplaySettingsChanged += DisplayChanged;
         _hoverTimer.Tick += (_, _) => { _hoverTimer.Stop(); ShowThumbnails(); };
@@ -218,10 +218,36 @@ internal sealed class DockWindow : Window
     {
         if ((msg == ShellInterop.AppBarCallback && w.ToInt64() == ShellInterop.AppBarPositionChanged) ||
             (msg == TopBar.TopBarNative.WM_SETTINGCHANGE && w.ToInt64() == 0x2F)) SchedulePlace();
+        else if (msg == ShellInterop.WM_TASKBARCREATED && msg != 0)
+        {
+            // Explorer restarted: registrations are gone (and the taskbar may be back)
+            ShellInterop.ForgetAppBar(this);
+            SchedulePlace();
+        }
         return IntPtr.Zero;
     }
 
     private void SchedulePlace() { _placeTimer.Stop(); _placeTimer.Start(); }
+
+    private uint _abEdge; private int _abPx, _guardTicks, _overFixes; private DateTime? _nearSince;
+
+    /// <summary>Every few seconds: re-register when Windows silently dropped the reserved strip.</summary>
+    private void GuardAppBar()
+    {
+        if (!_appBar || ++_guardTicks % 4 != 0 || !IsVisible) return;
+        // The hidden taskbar released its strip after we were placed: move down to the real edge (bounded retries).
+        if (ShellInterop.IsTaskbarHidden && _overFixes < 3 && ShellInterop.IsSpaceOverReserved(_monitor, _abEdge, _abPx))
+        {
+            _overFixes++;
+            ShellInterop.UnregisterAppBar(this); // ABM_REMOVE, then a fresh ABM_NEW in Place()
+            Place();
+            return;
+        }
+        if (ShellInterop.IsSpaceReserved(_monitor, _abEdge, _abPx)) return;
+        AppLog.Info("Dock: AppBar reservation was lost — registering again");
+        ShellInterop.ForgetAppBar(this);
+        Place();
+    }
 
     /// <summary>The shell negotiates in pixels, including the absolute origin of the chosen monitor.</summary>
     private void Place()
@@ -244,7 +270,9 @@ internal sealed class DockWindow : Window
         if (_s.Dock.ReserveSpace)
         {
             uint abe = Edge switch { "Top" => ShellInterop.ABE_TOP, "Left" => ShellInterop.ABE_LEFT, "Right" => ShellInterop.ABE_RIGHT, _ => ShellInterop.ABE_BOTTOM };
-            int px = DesktopBarLayout.DockReservation(_s.Dock.AutoHide, PlateThickness + EdgeMargin * 2, scale);
+            // smart hide: only a sliver is reserved, maximised apps reach the screen edge and the dock slides away
+            int px = DesktopBarLayout.DockReservation(_s.Dock.AutoHide || _s.Dock.SmartHide, PlateThickness + EdgeMargin * 2, scale);
+            _abEdge = abe; _abPx = px;
             anchor = ShellInterop.RegisterAppBar(this, abe, px, monitor);
             _appBar = true;
         }
@@ -425,35 +453,25 @@ internal sealed class DockWindow : Window
         }
         else
         {
+            // no tile here either: a theme-coloured glyph standing on its own
             var fallback = new Border
             {
-                CornerRadius = new CornerRadius(BaseSize * 0.22), Margin = new Thickness(3), RenderTransform = item.Hop,
-                Background = new LinearGradientBrush(DesktopTheme.Accent(_s), Color.FromRgb(0x1E, 0x3A, 0x8A), 45),
+                Margin = new Thickness(3), RenderTransform = item.Hop, Background = Brushes.Transparent,
                 Child = new Viewbox
                 {
-                    Margin = new Thickness(BaseSize * 0.18),
+                    Margin = new Thickness(BaseSize * 0.08),
                     Child = new TextBlock
                     {
                         Text = item.Kind switch { DockItemKind.Trash => "", DockItemKind.Folder => "", DockItemKind.Uri => "", _ => "" },
-                        FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), Foreground = Brushes.White
+                        FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
+                        Foreground = new LinearGradientBrush(Colors.White, DesktopTheme.Accent(_s), 90)
                     }
                 }
             };
             item.IconElement = fallback;
         }
-        if (item.Kind is DockItemKind.App or DockItemKind.Uri)
-        {
-            var look = Fences.AppIconArt.Resolve(_s, item.Exe ?? item.Pin ?? item.LaunchTarget);
-            if (Fences.FenceIconArt.Plate(look.Style, look.Color) is { } plate)
-            {
-                var layers = new Grid { RenderTransform = item.Hop };
-                layers.Children.Add(new Image { Source = plate, Stretch = Stretch.Uniform, IsHitTestVisible = false });
-                item.IconElement.RenderTransform = Transform.Identity;
-                item.IconElement.Margin = new Thickness(BaseSize * 0.20);
-                layers.Children.Add(item.IconElement);
-                item.IconElement = layers;
-            }
-        }
+        // No tile, no border: the app's own icon alone, lifted in 3D and lit with the theme's colour.
+        item.IconElement = Icon3D(item.IconElement, item.Hop);
         g.Children.Add(item.IconElement);
 
         item.Dot = new Ellipse { Width = 4.5, Height = 4.5, Fill = DesktopTheme.TextBrush, IsHitTestVisible = false };
@@ -490,6 +508,44 @@ internal sealed class DockWindow : Window
         g.MouseRightButtonUp += (_, e) => { ShowMenu(item, g); e.Handled = true; };
         item.View = g;
         UpdateIndicators(item);
+    }
+
+    /// <summary>
+    /// A floating 3D icon: a theme-tinted glow pooled under it, a soft contact shadow, a depth shadow on the
+    /// icon itself and a faint top highlight — all transparent around the icon's own silhouette.
+    /// </summary>
+    private FrameworkElement Icon3D(FrameworkElement icon, Transform hop)
+    {
+        var accent = DesktopTheme.Accent(_s);
+        var layers = new Grid { RenderTransform = hop, IsHitTestVisible = true };
+        // glow pool (theme colour) under the icon
+        var glow = new Ellipse
+        {
+            Height = BaseSize * 0.30, Margin = new Thickness(BaseSize * 0.10, 0, BaseSize * 0.10, -BaseSize * 0.04),
+            VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false,
+            Fill = new RadialGradientBrush(Color.FromArgb(0x80, accent.R, accent.G, accent.B), Color.FromArgb(0, accent.R, accent.G, accent.B))
+        };
+        // contact shadow
+        var contact = new Ellipse
+        {
+            Height = BaseSize * 0.12, Margin = new Thickness(BaseSize * 0.22, 0, BaseSize * 0.22, 0),
+            VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false,
+            Fill = new RadialGradientBrush(Color.FromArgb(0x70, 0, 0, 0), Color.FromArgb(0, 0, 0, 0))
+        };
+        if (Horizontal) { layers.Children.Add(glow); layers.Children.Add(contact); }
+        if (icon is FrameworkElement fe)
+        {
+            fe.RenderTransform = Transform.Identity;
+            fe.Margin = new Thickness(BaseSize * 0.04, BaseSize * 0.02, BaseSize * 0.04, BaseSize * 0.08);
+            // depth: a dark shadow below and a hint of the theme colour, so the icon floats above the dock
+            fe.Effect = new DropShadowEffect
+            {
+                Color = Color.FromRgb((byte)(accent.R / 4), (byte)(accent.G / 4), (byte)(accent.B / 4)),
+                BlurRadius = BaseSize * 0.22, ShadowDepth = BaseSize * 0.07, Direction = 270, Opacity = 0.75
+            };
+        }
+        layers.Children.Add(icon);
+        return layers;
     }
 
     private BitmapSource? LoadIcon(DockItem item)
@@ -895,12 +951,61 @@ internal sealed class DockWindow : Window
             _fullscreenHidden = fs;
             if (fs) Hide(); else Show();
         }
-        if (fs || !_s.Dock.AutoHide) { if (_hidden) SlideTo(false); return; }
+        bool auto = _s.Dock.AutoHide || (_s.Dock.SmartHide && StableCovered());
+        if (fs || !auto) { if (_hidden) SlideTo(false); return; }
 
         NativeMethods.GetCursorPos(out var cp);
         bool near = IsCursorNear(cp.X, cp.Y);
-        if (near || _menuOpen || _pressItem != null) { _lastNear = DateTime.UtcNow; if (_hidden) SlideTo(false); }
-        else if (!_hidden && DateTime.UtcNow - _lastNear > TimeSpan.FromMilliseconds(700)) SlideTo(true);
+        if (near || _menuOpen || _pressItem != null)
+        {
+            // a hidden dock only comes back after the pointer rests on the edge, so reaching for the bottom of a
+            // full-screen app (a message box, a status bar) doesn't pop the dock over it
+            if (_hidden && !_menuOpen && _pressItem == null)
+            {
+                _nearSince ??= DateTime.UtcNow;
+                if (DateTime.UtcNow - _nearSince.Value < TimeSpan.FromMilliseconds(300)) return;
+            }
+            _nearSince = null;
+            _lastNear = DateTime.UtcNow; if (_hidden) SlideTo(false);
+        }
+        else
+        {
+            _nearSince = null;
+            if (!_hidden && DateTime.UtcNow - _lastNear > TimeSpan.FromMilliseconds(700)) SlideTo(true);
+        }
+    }
+
+    // Debounce: a window being dragged, snapped or animating to maximised crosses the dock band for a moment;
+    // reacting to every tick made the dock flicker in and out.
+    private bool _coveredStable; private DateTime _coveredChanged = DateTime.UtcNow; private bool _coveredRaw;
+    private bool StableCovered()
+    {
+        bool raw = CoveredByWindow();
+        var now = DateTime.UtcNow;
+        if (raw != _coveredRaw) { _coveredRaw = raw; _coveredChanged = now; }
+        var settle = raw ? TimeSpan.FromMilliseconds(450) : TimeSpan.FromMilliseconds(250);
+        if (_coveredStable != raw && now - _coveredChanged >= settle) _coveredStable = raw;
+        return _coveredStable;
+    }
+
+    /// <summary>The active window is maximised or reaches into the dock band (physical pixels).</summary>
+    private bool CoveredByWindow()
+    {
+        try
+        {
+            var tl = PointToScreen(new Point(0, 0));
+            var br = PointToScreen(new Point(ActualWidth, ActualHeight));
+            double band = (EdgeMargin + PlateThickness) * _dpi;
+            var zone = Edge switch
+            {
+                "Bottom" => new Rect(tl.X, br.Y - band, br.X - tl.X, band),
+                "Top" => new Rect(tl.X, tl.Y, br.X - tl.X, band),
+                "Left" => new Rect(tl.X, tl.Y, band, br.Y - tl.Y),
+                _ => new Rect(br.X - band, tl.Y, band, br.Y - tl.Y)
+            };
+            return ShellInterop.IsAppWindowCovering(_monitor, zone);
+        }
+        catch { return false; }
     }
 
     private bool IsCursorNear(int x, int y)

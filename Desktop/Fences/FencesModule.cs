@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Automation;
@@ -433,13 +433,16 @@ internal sealed class FenceWindow : DesktopLevelWindow
     {
         string style = s.Fences.IconStyle;
         var accent = AppIconArt.DesktopAccent(s);
-        if (!item.IsDirectory && AppIconArt.IsApp(item.Path))
+        bool bare = s.Fences.BareIcons;
+        if (bare) { style = "bare"; plate = null; }
+        else if (!item.IsDirectory && AppIconArt.IsApp(item.Path))
         {
             (style, accent) = AppIconArt.Resolve(s, item.Path);
             plate = FenceIconArt.Plate(style, accent);
         }
         var stack = new StackPanel { Width = 88, Margin = new Thickness(2) };
-        var img = new Image { Width = style == "plate" || plate != null ? 32 : 40, Height = style == "plate" || plate != null ? 32 : 40, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        double side = bare ? 44 : style == "plate" || plate != null ? 32 : 40;
+        var img = new Image { Width = side, Height = side, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
         var glyph = new TextBlock
         {
@@ -448,6 +451,23 @@ internal sealed class FenceWindow : DesktopLevelWindow
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
         };
         var iconHost = new Grid { Width = 52, Height = 52, Margin = new Thickness(0, 6, 0, 2), HorizontalAlignment = HorizontalAlignment.Center };
+        if (bare)
+        {
+            // 3D: a theme-coloured light pooled under the icon and a depth shadow on the icon itself
+            iconHost.Children.Add(new System.Windows.Shapes.Ellipse
+            {
+                Height = 14, Margin = new Thickness(6, 0, 6, -3), VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false,
+                Fill = new RadialGradientBrush(Color.FromArgb(0x85, accent.R, accent.G, accent.B), Color.FromArgb(0, accent.R, accent.G, accent.B))
+            });
+            var depth = new System.Windows.Media.Effects.DropShadowEffect
+            {
+                Color = Darken(accent, 0.25), BlurRadius = 10, ShadowDepth = 3.5, Direction = 270, Opacity = 0.8
+            };
+            img.Effect = depth;
+            img.Margin = new Thickness(0, 0, 0, 4);
+            glyph.Effect = depth;
+            glyph.Foreground = new LinearGradientBrush(Colors.White, Lighten(accent, 0.15), 90);
+        }
         if (plate != null) iconHost.Children.Add(new Image { Source = plate, FlowDirection = FlowDirection.LeftToRight, IsHitTestVisible = false });
         if (style is "plate" or "glyph")
         {

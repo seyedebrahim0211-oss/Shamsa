@@ -74,6 +74,8 @@ public static class DesktopThemePresets
         s.Theme.ShowBorders = p.Id != "graphite";
         s.Dock.IconSize = p.DockIcon;
         s.Dock.Enabled = true; s.Dock.Position = p.Id is "courtyards" or "avenue" ? "Left" : "Bottom";
+        // every theme: maximised windows fit between the top bar and the dock instead of sliding under them
+        s.Dock.ReserveSpace = true; s.TopBar.ReserveSpace = true; s.Dock.SmartHide = true; s.TopBar.SmartHide = true;
         s.TopBar.Islands = p.Id is "forest" or "museum" or "courtyards" or "avenue" or "cotton";
         s.TopBar.Enabled = true; s.TopBar.Position = "Top";
         s.Launcher.Enabled = true;
