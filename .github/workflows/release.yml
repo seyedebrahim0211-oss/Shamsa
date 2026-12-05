@@ -140,8 +140,10 @@ jobs:
           Copy-Item (Join-Path $bin.FullName "*.dll") $dest
           $lic = Get-ChildItem $bin.Parent.FullName -File -Filter "LICENSE*" | Select-Object -First 1
           if ($lic) { Copy-Item $lic.FullName (Join-Path $dest "LICENSE.txt") }
-          & "$dest/ffmpeg.exe" -hide_banner -version | Select-Object -First 1
-          if ($LASTEXITCODE -ne 0) { throw "Bundled ffmpeg.exe does not run" }
+          # Capture everything first: Select-Object -First stops the pipe early and makes ffmpeg exit non-zero.
+          $out = & "$dest/ffmpeg.exe" -hide_banner -version
+          if ($LASTEXITCODE -ne 0 -or -not ($out -match 'ffmpeg version')) { throw "Bundled ffmpeg.exe does not run" }
+          $out | Select-Object -First 1
           Compress-Archive -Path publish/* -DestinationPath "Shamsa-v$v-win-x64-portable.zip" -Force
 
       - name: Install Inno Setup compiler
