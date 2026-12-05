@@ -11,7 +11,7 @@
     <AssemblyName>Shamsa</AssemblyName>
     <RootNamespace>Shamsa</RootNamespace>
     <ApplicationIcon>Assets\Shamsa.ico</ApplicationIcon>
-    <Version>3.10.0</Version>
+    <Version>3.11.0</Version>
     <Authors>Negarkhaneh Contributors</Authors>
     <Product>نگارخانه (Negarkhaneh)</Product>
     <Description>نگارخانه (Negarkhaneh) — شخصی‌سازی کامل ویندوز، محیط دسکتاپ، ضبط صفحه، استودیوی پوشه و پیش‌نمایش هوشمند فایل‌ها</Description>
@@ -51,6 +51,10 @@
     <!-- LibVLCSharp's windows10 asset drags in the WinUI Windows App SDK (bootstrapper, MSIX targets).
          Shamsa is plain WPF, so keep the dependency node but consume none of its assets. -->
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.5.240627000" ExcludeAssets="all" PrivateAssets="all" />
+    <!-- PDF compression/merge. Pinned to 6.2.x: the last MIT release (6.5 moved to AGPL with a runtime licence check). -->
+    <PackageReference Include="PDFsharp" Version="6.2.4" />
+    <!-- PDFsharp 6.2.4 pulls System.Security.Cryptography.Pkcs 8.0.1 (GHSA-846f-f764-76mx); lift it to the patched release. -->
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="8.0.2" />
     <!-- PrivateAssets: don't copy ~150 MB of native VLC into referencing (test) projects -->
     <PackageReference Include="VideoLAN.LibVLC.Windows" Version="3.0.21" PrivateAssets="all" />
     <!-- Screen recorder: WASAPI loopback (system sound) + microphone capture. MIT licence. -->

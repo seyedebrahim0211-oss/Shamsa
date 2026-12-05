@@ -107,6 +107,41 @@ jobs:
           dotnet publish Shamsa.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -o publish
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (!(Test-Path publish/Shamsa.exe)) { throw "Shamsa.exe missing after publishing" }
+
+      # FFmpeg ships inside the app (publish/ffmpeg) so conversion, compression and trimming work
+      # right after installation. Pinned build, verified by SHA256 (GPL — see publish/ffmpeg/LICENSE).
+      - name: Cache FFmpeg build
+        uses: actions/cache@v4
+        with:
+          path: .ffmpeg-cache
+          key: ffmpeg-gyan-9.1-full-shared
+
+      - name: Bundle FFmpeg and create portable zip
+        shell: pwsh
+        run: |
+          $v = "${{ steps.meta.outputs.version }}"
+          $url = "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-full_build-shared.zip"
+          $sha = "d010a19b78d5eae62dca8d4c7f195acd56dae8ed6fb85f72821edd9437da2898"
+          New-Item -ItemType Directory -Force .ffmpeg-cache | Out-Null
+          $zip = ".ffmpeg-cache/ffmpeg.zip"
+          if (!(Test-Path $zip) -or (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne $sha) {
+            Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
+          }
+          $actual = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          if ($actual -ne $sha) { throw "FFmpeg checksum mismatch: $actual" }
+          $tmp = Join-Path $env:RUNNER_TEMP "ffmpeg-x"
+          if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
+          Expand-Archive $zip -DestinationPath $tmp
+          $bin = Get-ChildItem $tmp -Recurse -Directory -Filter bin | Select-Object -First 1
+          if (-not $bin) { throw "FFmpeg bin folder not found" }
+          $dest = "publish/ffmpeg"
+          New-Item -ItemType Directory -Force $dest | Out-Null
+          Copy-Item (Join-Path $bin.FullName "ffmpeg.exe"), (Join-Path $bin.FullName "ffprobe.exe") $dest
+          Copy-Item (Join-Path $bin.FullName "*.dll") $dest
+          $lic = Get-ChildItem $bin.Parent.FullName -File -Filter "LICENSE*" | Select-Object -First 1
+          if ($lic) { Copy-Item $lic.FullName (Join-Path $dest "LICENSE.txt") }
+          & "$dest/ffmpeg.exe" -hide_banner -version | Select-Object -First 1
+          if ($LASTEXITCODE -ne 0) { throw "Bundled ffmpeg.exe does not run" }
           Compress-Archive -Path publish/* -DestinationPath "Shamsa-v$v-win-x64-portable.zip" -Force
 
       - name: Install Inno Setup compiler

@@ -1,4 +1,4 @@
-using System.IO.Compression;
+﻿using System.IO.Compression;
 using System.Net.Http;
 
 namespace Shamsa.Services;
@@ -8,7 +8,18 @@ public static class FfmpegManager
     private static readonly string LocalDir = Path.Combine(AppPaths.DataDir, "ffmpeg");
     private static readonly string LocalExe = Path.Combine(LocalDir, "ffmpeg.exe");
 
-    private const string DownloadUrl = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip";
+    /// <summary>Copy shipped inside the installer (publishfmpeg). Updated together with the app.</summary>
+    public static string BundledDir => Path.Combine(AppContext.BaseDirectory, "ffmpeg");
+
+    /// <summary>
+    /// Download sources tried in order: the GitHub mirror is reachable in more networks than gyan.dev.
+    /// Both serve the same "essentials" static build (ffmpeg.exe + ffprobe.exe).
+    /// </summary>
+    private static readonly string[] DownloadUrls =
+    {
+        "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip",
+        "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"
+    };
 
     private static string? _cachedPath;
     private static DateTime _cachedAt = DateTime.MinValue;
@@ -42,6 +53,10 @@ public static class FfmpegManager
 
     public static bool IsAvailable() => GetFfmpegPath() != null;
 
+    /// <summary>True when the copy in use is the one shipped with the installer.</summary>
+    public static bool IsBundled(string? path) =>
+        path != null && Path.GetFullPath(path).StartsWith(Path.GetFullPath(BundledDir), StringComparison.OrdinalIgnoreCase);
+
     private static string? Locate(string exeName)
     {
         foreach (var candidate in CandidatePaths(exeName))
@@ -57,6 +72,8 @@ public static class FfmpegManager
 
     private static IEnumerable<string> CandidatePaths(string exeName)
     {
+        yield return Path.Combine(BundledDir, exeName);
+        yield return Path.Combine(AppContext.BaseDirectory, exeName);
         yield return Path.Combine(LocalDir, exeName);
 
         string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
@@ -101,6 +118,22 @@ public static class FfmpegManager
 
     public static async Task<(bool Success, string Message)> DownloadFfmpegAsync(IProgress<string>? progress = null, CancellationToken ct = default)
     {
+        string lastError = string.Empty;
+        for (int i = 0; i < DownloadUrls.Length; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (i > 0) progress?.Report("سرور اول در دسترس نبود؛ تلاش با سرور دوم...");
+            var (ok, msg) = await DownloadFromAsync(DownloadUrls[i], progress, ct);
+            if (ok || msg == CancelledMessage) return (ok, msg);
+            lastError = msg;
+        }
+        return (false, lastError);
+    }
+
+    private const string CancelledMessage = "دانلود FFmpeg لغو شد.";
+
+    private static async Task<(bool Success, string Message)> DownloadFromAsync(string url, IProgress<string>? progress, CancellationToken ct)
+    {
         string zipPath = Path.Combine(LocalDir, $"ffmpeg_{Guid.NewGuid():N}.zip");
         try
         {
@@ -108,8 +141,8 @@ public static class FfmpegManager
             progress?.Report("در حال اتصال به سرور FFmpeg...");
 
             using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(15) };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("Shamsa/2.0");
-            using var response = await http.GetAsync(DownloadUrl, HttpCompletionOption.ResponseHeadersRead, ct);
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("Negarkhaneh/3");
+            using var response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
             response.EnsureSuccessStatusCode();
 
             long? total = response.Content.Headers.ContentLength;
@@ -158,11 +191,11 @@ public static class FfmpegManager
         }
         catch (OperationCanceledException)
         {
-            return (false, "دانلود FFmpeg لغو شد.");
+            return (false, CancelledMessage);
         }
         catch (Exception ex)
         {
-            AppLog.Error("FFmpeg download failed", ex);
+            AppLog.Error($"FFmpeg download failed ({url})", ex);
             return (false, $"خطا در دانلود FFmpeg: {ex.Message}");
         }
         finally

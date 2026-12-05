@@ -142,6 +142,16 @@ public partial class App : Application
         if (postUpdate != null)
             Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () => ShowNotification(postUpdate));
 
+        // FFmpeg ships inside the installer; if it is missing (portable copy, deleted folder) say so right away.
+        var ffmpegCheck = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+        ffmpegCheck.Tick += (_, _) =>
+        {
+            ffmpegCheck.Stop();
+            try { FfmpegSetupWindow.ShowStartupCheckIfMissing(); }
+            catch (Exception ex) { AppLog.Error("FFmpeg startup check failed", ex); }
+        };
+        ffmpegCheck.Start();
+
         RunSelfTestIfRequested(e.Args);
         if (HandleFeatureArgs(e.Args)) return;
 

@@ -9,50 +9,32 @@ using Shamsa.Services;
 
 namespace Shamsa.Views;
 
+/// <summary>
+/// Radial quick-action menu. The ring is built for the selection (see <see cref="DonutMenuCatalog"/>):
+/// 3–8 slices, submenus for formats / compression presets / sizes, and a second "more tools" ring.
+/// Works by drag &amp; drop (Ctrl+drag files onto a slice; hovering a submenu slice opens it) and by click
+/// (keyboard shortcut on selected files). Digits 1–8 pick a slice, Esc goes back or closes.
+/// </summary>
 public partial class DonutMenuWindow : Window
 {
-    private record SliceDef(string Icon, string Label, string Action);
-    private record Face(string Title, SliceDef[] Slices);
-
-    private static readonly Face VideoFace = new("ویدیو", new SliceDef[]
+    private sealed class SliceVisual
     {
-        new("🎬", "MP4", "mp4"), new("🎵", "MP3", "mp3"), new("🎞", "GIF", "gif"),
-        new("🗜", "کم‌حجم", "compress"), new("📦", "ZIP", "zip")
-    });
-
-    private static readonly Face ImageFace = new("تصویر", new SliceDef[]
-    {
-        new("🖼", "PNG", "png"), new("📷", "JPG", "jpg"), new("🌐", "WEBP", "webp"),
-        new("🗜", "کم‌حجم", "compress"), new("📦", "ZIP", "zip")
-    });
-
-    private static readonly Face AudioFace = new("صوت", new SliceDef[]
-    {
-        new("🎵", "MP3", "mp3"), new("🎚", "WAV", "wav"), new("🗜", "کم‌حجم", "compress"),
-        new("🧺", "قفسه", "shelf"), new("📦", "ZIP", "zip")
-    });
-
-    private static readonly Face GeneralFace = new("تبدیل فرمت", new SliceDef[]
-    {
-        new("🎬", "MP4", "mp4"), new("🎵", "MP3", "mp3"), new("🎞", "GIF", "gif"),
-        new("🌐", "WEBP", "webp"), new("📦", "ZIP", "zip")
-    });
-
-    private static readonly Face ToolsFace = new("ابزار سریع", new SliceDef[]
-    {
-        new("🧺", "قفسه", "shelf"), new("📋", "کپی مسیر", "copypath"), new("📦", "ZIP", "zip"),
-        new("🗜", "کم‌حجم", "compress"), new("📷", "JPG", "jpg")
-    });
+        public required Border Border;
+        public required TextBlock Label;
+        public required TextBlock Icon;
+        public required ScaleTransform Scale;
+        public required TranslateTransform Translate;
+        public required DonutItem Item;
+        public (double Dx, double Dy) Pull;
+    }
 
     // پالت خوانا و پرکنتراست نگارخانه (کاشی لاجوردی، فیروزه نیشابوری و طلایی روشن)
     private static readonly Brush SliceNormalBg = FrozenGrad("#FF1D335B", "#FF122140");
+    private static readonly Brush SliceSubmenuBg = FrozenGrad("#FF233F6E", "#FF16294D");
     private static readonly Brush SliceHoverBg = FrozenGrad("#FF14B8A6", "#FF0D9488");
-    private static readonly Brush SliceDisabledBg = Frozen("#E60D1628");
-
     private static readonly Brush SliceBorderHover = Frozen("#FFFFE599");
-    private static readonly Brush SliceBorderDisabled = Frozen("#40475569");
     private static readonly Brush LabelNormalFg = Frozen("#FFFFFFFF");
-    private static readonly Brush LabelDisabledFg = Frozen("#FF64748B");
+    private static readonly Brush SubmenuMarkFg = Frozen("#FFF6D379");
 
     private static readonly Brush CenterBorderNormal = Frozen("#FFE5B85B");
     private static readonly Brush CenterBorderHover = Frozen("#FF2DD4BF");
@@ -61,20 +43,18 @@ public partial class DonutMenuWindow : Window
     private static readonly Brush ArcDoneBrush = Frozen("#10B981");
     private static readonly Brush ArcErrorBrush = Frozen("#F43F5E");
 
-    // بردارهای دقیق حرکت اولیه برای انیمیشن شکوفایی دایره‌ای (مشابه Filee.sh)
-    private static readonly (double Dx, double Dy)[] SlicePullOffsets =
-    {
-        (0, 49.6), (-47.1, 15.3), (-29.1, -40.1), (29.1, -40.1), (47.1, 15.3)
-    };
+    private const double RingCenter = 180;
+    private const double RingRadius = 118;
 
     private readonly ConverterService _converter;
-    private readonly Border[] _slices;
-    private readonly TextBlock[] _labels;
-    private readonly TextBlock[] _icons;
-    private readonly ScaleTransform[] _sliceScales;
-    private readonly TranslateTransform[] _sliceTranslates;
+    private readonly List<SliceVisual> _slices = new();
+    private readonly DispatcherTimer _springTimer = new() { Interval = TimeSpan.FromMilliseconds(520) };
+    private Border? _springTarget;
+    private bool _springCenter;
 
-    private Face _smartFace = GeneralFace;
+    private DonutFace _primary = DonutMenuCatalog.Primary(Array.Empty<string>());
+    private DonutFace _tools = DonutMenuCatalog.Tools(Array.Empty<string>());
+    private readonly Stack<DonutFace> _submenus = new();
     private bool _showTools;
     private bool _isFlipping;
     private DateTime _lastWheelFlip = DateTime.MinValue;
@@ -85,6 +65,8 @@ public partial class DonutMenuWindow : Window
     public bool IsShortcutMode { get; private set; }
 
     private bool IsInteractiveClickMode => IsDemoMode || IsShortcutMode;
+    private DonutFace CurrentFace => _submenus.Count > 0 ? _submenus.Peek() : _showTools && _tools.Items.Count > 0 ? _tools : _primary;
+    private IReadOnlyList<string> Files => _currentFiles ?? Array.Empty<string>();
 
     public event Action<string[]>? SendToShelfRequested;
     public event Action<bool>? BusyChanged;
@@ -93,25 +75,9 @@ public partial class DonutMenuWindow : Window
     {
         InitializeComponent();
         _converter = converter;
-        _slices = new[] { Slice0, Slice1, Slice2, Slice3, Slice4 };
-        _labels = new[] { Slice0Text, Slice1Text, Slice2Text, Slice3Text, Slice4Text };
-        _icons = new[] { Slice0Icon, Slice1Icon, Slice2Icon, Slice3Icon, Slice4Icon };
-        _sliceScales = new ScaleTransform[_slices.Length];
-        _sliceTranslates = new TranslateTransform[_slices.Length];
-
-        for (int i = 0; i < _slices.Length; i++)
-        {
-            var scale = new ScaleTransform(1, 1);
-            var translate = new TranslateTransform(0, 0);
-            var group = new TransformGroup();
-            group.Children.Add(scale);
-            group.Children.Add(translate);
-            _sliceScales[i] = scale;
-            _sliceTranslates[i] = translate;
-            _slices[i].RenderTransform = group;
-        }
-
         SourceInitialized += (_, _) => NativeMethods.MakeToolWindowNoActivate(new WindowInteropHelper(this).Handle);
+        _springTimer.Tick += SpringTimer_Tick;
+        RebuildFaces();
         ApplyFace();
     }
 
@@ -132,14 +98,26 @@ public partial class DonutMenuWindow : Window
         return g;
     }
 
-    private static Brush BorderForAction(string action) => action switch
+    private static readonly Dictionary<string, Brush> BorderCache = new();
+
+    private static Brush BorderForAction(DonutItem item)
     {
-        "mp4" or "gif" => Frozen("#CC2DD4BF"),
-        "mp3" or "wav" => Frozen("#CCFBBF24"),
-        "png" or "jpg" or "webp" => Frozen("#CC38BDF8"),
-        "compress" => Frozen("#CC34D399"),
-        _ => Frozen("#CCE5B85B")
-    };
+        string key = item.IsSubmenu ? "sub:" + item.Submenu : ConverterService.ParseAction(item.Action).Verb;
+        if (BorderCache.TryGetValue(key, out var cached)) return cached;
+        string hex = key switch
+        {
+            "sub:compress" or "compress" or "zipeach" => "#CC34D399",
+            "sub:convert" or "mp4" or "mkv" or "webm" or "mov" or "gif" => "#CC2DD4BF",
+            "sub:audio" or "mp3" or "wav" or "m4a" or "flac" or "opus" or "normalize" or "silence" => "#CCFBBF24",
+            "png" or "jpg" or "webp" or "avif" or "ico" or "bmp" or "sub:resize" or "resize" or "gray" or "strip" or "rotate" => "#CC38BDF8",
+            "trim" or "mute" => "#CCF472B6",
+            "pdf" or "pdfmerge" or "pdfimages" => "#CCF87171",
+            _ => "#CCE5B85B"
+        };
+        return BorderCache[key] = Frozen(hex);
+    }
+
+    // ------------------------------------------------------------------ opening
 
     /// <summary>باز کردن منو در حالت Drag &amp; Drop یا آزمایشی.</summary>
     public void OpenAt(Point cursorPx, bool demoMode = false)
@@ -149,12 +127,11 @@ public partial class DonutMenuWindow : Window
         IsShortcutMode = false;
         _isFlipping = false;
         _currentFiles = null;
-        _smartFace = GeneralFace;
         _showTools = false;
+        _submenus.Clear();
+        RebuildFaces();
 
         SetCenterCount(demoMode ? "آزمایشی" : null);
-        CenterHint.Text = demoMode ? "کلیک ⟳ چرخش" : "Tab ⟳ چرخش";
-
         ShowAtCursor(cursorPx, activate: demoMode);
     }
 
@@ -168,15 +145,20 @@ public partial class DonutMenuWindow : Window
         IsShortcutMode = true;
         _isFlipping = false;
         _currentFiles = files;
+        _showTools = false;
+        _submenus.Clear();
+        RebuildFaces();
 
-        _smartFace = PickSmartFace(files);
-        _showTools = _smartFace == ToolsFace;
-        if (_showTools) _smartFace = GeneralFace;
-
-        SetCenterCount(files.Length == 1 ? "۱ فایل" : $"{files.Length} فایل");
-        CenterHint.Text = "کلیک / Tab ⟳ چرخش";
-
+        SetCenterCount(files.Length == 1 ? "۱ فایل" : $"{ToFa(files.Length)} فایل");
         ShowAtCursor(cursorPx, activate: true);
+    }
+
+    private static string ToFa(int n) => DocumentPreviewService.PersianNumber(n);
+
+    private void RebuildFaces()
+    {
+        _primary = DonutMenuCatalog.Primary(Files);
+        _tools = DonutMenuCatalog.Tools(Files);
     }
 
     private void ShowAtCursor(Point cursorPx, bool activate)
@@ -224,6 +206,83 @@ public partial class DonutMenuWindow : Window
         OpenAt(centerPx, demoMode: true);
     }
 
+    // ------------------------------------------------------------------ building the ring
+
+    private void ApplyFace()
+    {
+        var face = CurrentFace;
+        CenterTitle.Text = face.Title;
+        SetDefaultHint();
+
+        SliceLayer.Children.Clear();
+        _slices.Clear();
+        int n = Math.Max(1, face.Items.Count);
+        double size = n <= 5 ? 84 : n == 6 ? 80 : n == 7 ? 74 : 68;
+        double labelSize = n <= 6 ? 12 : 11;
+        var sliceStyle = (Style)FindResource("SliceStyle");
+        var iconStyle = (Style)FindResource("SliceIcon");
+        var labelStyle = (Style)FindResource("SliceLabel");
+
+        for (int i = 0; i < face.Items.Count; i++)
+        {
+            var item = face.Items[i];
+            double angle = (-90 + i * 360.0 / n) * Math.PI / 180.0;
+            double cx = RingCenter + RingRadius * Math.Cos(angle);
+            double cy = RingCenter + RingRadius * Math.Sin(angle);
+
+            var icon = new TextBlock { Style = iconStyle, Text = item.Icon, FontSize = n <= 6 ? 20 : 18 };
+            var label = new TextBlock { Style = labelStyle, Text = item.Label, FontSize = labelSize, MaxWidth = size - 10, TextTrimming = TextTrimming.CharacterEllipsis };
+            var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, IsHitTestVisible = false };
+            stack.Children.Add(icon);
+            stack.Children.Add(label);
+            if (item.IsSubmenu)
+                stack.Children.Add(new TextBlock { Text = "•••", FontSize = 8, Foreground = SubmenuMarkFg, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 1, 0, 0), IsHitTestVisible = false });
+
+            var scale = new ScaleTransform(1, 1);
+            var translate = new TranslateTransform(0, 0);
+            var group = new TransformGroup();
+            group.Children.Add(scale);
+            group.Children.Add(translate);
+
+            var border = new Border
+            {
+                Style = sliceStyle,
+                Width = size,
+                Height = size,
+                CornerRadius = new CornerRadius(size / 2),
+                Background = item.IsSubmenu ? SliceSubmenuBg : SliceNormalBg,
+                BorderBrush = BorderForAction(item),
+                Child = stack,
+                Tag = item,
+                RenderTransform = group,
+                ToolTip = item.Tooltip
+            };
+            Canvas.SetLeft(border, cx - size / 2);
+            Canvas.SetTop(border, cy - size / 2);
+            border.Drop += Slice_Drop;
+            border.DragEnter += Slice_DragEnter;
+            border.DragLeave += Slice_DragLeave;
+            border.DragOver += Slice_DragOver;
+            border.MouseEnter += Slice_MouseEnter;
+            border.MouseLeave += Slice_MouseLeave;
+            border.MouseLeftButtonUp += Slice_MouseLeftButtonUp;
+
+            SliceLayer.Children.Add(border);
+            _slices.Add(new SliceVisual
+            {
+                Border = border, Label = label, Icon = icon, Scale = scale, Translate = translate, Item = item,
+                Pull = ((RingCenter - cx) * 0.42, (RingCenter - cy) * 0.42)
+            });
+        }
+    }
+
+    private void SetDefaultHint()
+    {
+        if (_submenus.Count > 0) CenterHint.Text = "وسط ⟵ بازگشت";
+        else if (_tools.Items.Count > 0) CenterHint.Text = _showTools ? "Tab ⟵ برگشت" : (IsInteractiveClickMode ? "کلیک / Tab ⟳ بیشتر" : "Tab ⟳ ابزار بیشتر");
+        else CenterHint.Text = IsInteractiveClickMode ? "۱ تا " + ToFa(_slices.Count == 0 ? CurrentFace.Items.Count : _slices.Count) + " انتخاب" : string.Empty;
+    }
+
     private void PlayOpenAnimation()
     {
         if (!SettingsService.Current.DonutAnimations)
@@ -231,17 +290,6 @@ public partial class DonutMenuWindow : Window
             RootScale.ScaleX = 1;
             RootScale.ScaleY = 1;
             Root.Opacity = 1;
-            for (int i = 0; i < _slices.Length; i++)
-            {
-                _sliceScales[i].BeginAnimation(ScaleTransform.ScaleXProperty, null);
-                _sliceScales[i].BeginAnimation(ScaleTransform.ScaleYProperty, null);
-                _sliceTranslates[i].BeginAnimation(TranslateTransform.XProperty, null);
-                _sliceTranslates[i].BeginAnimation(TranslateTransform.YProperty, null);
-                _sliceScales[i].ScaleX = 1;
-                _sliceScales[i].ScaleY = 1;
-                _sliceTranslates[i].X = 0;
-                _sliceTranslates[i].Y = 0;
-            }
             return;
         }
 
@@ -250,102 +298,75 @@ public partial class DonutMenuWindow : Window
         RootScale.BeginAnimation(ScaleTransform.ScaleXProperty, hubAnim);
         RootScale.BeginAnimation(ScaleTransform.ScaleYProperty, hubAnim);
         Root.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(120)));
+        AnimateSlicesIn();
+    }
 
-        for (int i = 0; i < _slices.Length; i++)
+    private void AnimateSlicesIn()
+    {
+        if (!SettingsService.Current.DonutAnimations) return;
+        for (int i = 0; i < _slices.Count; i++)
         {
-            var delay = TimeSpan.FromMilliseconds(i * 22);
+            var s = _slices[i];
+            var delay = TimeSpan.FromMilliseconds(i * 20);
             var dur = TimeSpan.FromMilliseconds(210);
             var ease = new BackEase { Amplitude = 0.34, EasingMode = EasingMode.EaseOut };
-
-            var (dx, dy) = SlicePullOffsets[i];
-            _sliceTranslates[i].BeginAnimation(TranslateTransform.XProperty,
-                new DoubleAnimation(dx, 0, dur) { BeginTime = delay, EasingFunction = ease });
-            _sliceTranslates[i].BeginAnimation(TranslateTransform.YProperty,
-                new DoubleAnimation(dy, 0, dur) { BeginTime = delay, EasingFunction = ease });
-
+            s.Translate.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(s.Pull.Dx, 0, dur) { BeginTime = delay, EasingFunction = ease });
+            s.Translate.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(s.Pull.Dy, 0, dur) { BeginTime = delay, EasingFunction = ease });
             var sc = new DoubleAnimation(0.5, 1, dur) { BeginTime = delay, EasingFunction = ease };
-            _sliceScales[i].BeginAnimation(ScaleTransform.ScaleXProperty, sc);
-            _sliceScales[i].BeginAnimation(ScaleTransform.ScaleYProperty, sc);
+            s.Scale.BeginAnimation(ScaleTransform.ScaleXProperty, sc);
+            s.Scale.BeginAnimation(ScaleTransform.ScaleYProperty, sc);
         }
     }
 
+    // ------------------------------------------------------------------ navigation (flip, submenu, back)
+
     /// <summary>
-    /// چرخش سکه‌ای دو مرحله‌ای — فقط با فرمان مستقیم کاربر (Tab، اسکرول موس یا کلیک مرکز) انجام می‌شود
-    /// و هرگز به‌صورت خودکار تغییر نمی‌کند.
+    /// چرخش به حلقهٔ «ابزار بیشتر» — فقط با فرمان مستقیم کاربر (Tab، اسکرول موس یا کلیک مرکز)؛
+    /// داخل زیرمنو همین فرمان به حلقهٔ قبلی برمی‌گردد.
     /// </summary>
     public void FlipFace()
     {
         if (_isFlipping || IsShowingProgress) return;
+        if (_submenus.Count > 0) { Navigate(() => _submenus.Pop()); return; }
+        if (_tools.Items.Count == 0) return;
+        Navigate(() => _showTools = !_showTools);
+    }
 
-        if (!SettingsService.Current.DonutAnimations)
+    private void OpenSubmenu(DonutItem item)
+    {
+        if (item.Submenu == null) return;
+        var face = DonutMenuCatalog.Submenu(item.Submenu, Files);
+        if (face == null) return;
+        Navigate(() => _submenus.Push(face));
+    }
+
+    /// <summary>Coin-flip transition around a state change (instant when animations are off).</summary>
+    private void Navigate(Action change)
+    {
+        _springTimer.Stop();
+        if (!SettingsService.Current.DonutAnimations || !IsVisible)
         {
-            _showTools = !_showTools;
+            change();
             ApplyFace();
             return;
         }
 
         _isFlipping = true;
-        var shrink = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(95))
-        {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
-        };
+        var shrink = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(90)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn } };
         shrink.Completed += (_, _) =>
         {
-            if (!IsVisible)
-            {
-                _isFlipping = false;
-                return;
-            }
-            _showTools = !_showTools;
+            change();
             ApplyFace();
-            var expand = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(135))
-            {
-                EasingFunction = new BackEase { Amplitude = 0.25, EasingMode = EasingMode.EaseOut }
-            };
+            if (!IsVisible) { _isFlipping = false; return; }
+            var expand = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(130)) { EasingFunction = new BackEase { Amplitude = 0.25, EasingMode = EasingMode.EaseOut } };
             expand.Completed += (_, _) => _isFlipping = false;
             RootScale.BeginAnimation(ScaleTransform.ScaleXProperty, expand);
+            AnimateSlicesIn();
         };
         RootScale.BeginAnimation(ScaleTransform.ScaleXProperty, shrink);
     }
 
-    private void ApplyFace()
-    {
-        var face = _showTools ? ToolsFace : _smartFace;
-        CenterTitle.Text = face.Title;
-        for (int i = 0; i < _slices.Length; i++)
-        {
-            var def = face.Slices[i];
-            _labels[i].Text = def.Label;
-            _icons[i].Text = def.Icon;
-            _slices[i].Tag = def.Action;
-
-            bool enabled = _currentFiles == null || ConverterService.IsApplicable(_currentFiles, def.Action);
-            _slices[i].Opacity = 1;
-            _slices[i].Background = enabled ? SliceNormalBg : SliceDisabledBg;
-            _slices[i].BorderBrush = enabled ? BorderForAction(def.Action) : SliceBorderDisabled;
-            _labels[i].Foreground = enabled ? LabelNormalFg : LabelDisabledFg;
-            _icons[i].Opacity = enabled ? 1.0 : 0.4;
-            _slices[i].Cursor = enabled ? Cursors.Hand : Cursors.Arrow;
-            _slices[i].ToolTip = enabled ? ConverterService.ActionLabel(def.Action) : "برای این فایل‌ها مناسب نیست";
-        }
-    }
-
-    private static Face PickSmartFace(string[] files)
-    {
-        var kinds = files.Select(FileKinds.Of).Distinct().ToList();
-        if (kinds.Count == 1)
-        {
-            return kinds[0] switch
-            {
-                FileKind.Video => VideoFace,
-                FileKind.Image => ImageFace,
-                FileKind.Audio => AudioFace,
-                FileKind.Folder or FileKind.Document or FileKind.Archive or FileKind.Other or FileKind.Code => ToolsFace,
-                _ => GeneralFace
-            };
-        }
-        return kinds.All(k => k is FileKind.Video or FileKind.Image or FileKind.Audio) ? GeneralFace : ToolsFace;
-    }
+    // ------------------------------------------------------------------ hover & drag feedback
 
     private static string[]? GetFiles(DragEventArgs e) =>
         e.Data.GetDataPresent(DataFormats.FileDrop) ? e.Data.GetData(DataFormats.FileDrop) as string[] : null;
@@ -356,11 +377,12 @@ public partial class DonutMenuWindow : Window
         if (_currentFiles == null && GetFiles(e) is { Length: > 0 } files)
         {
             _currentFiles = files;
-            _smartFace = PickSmartFace(files);
-            _showTools = _smartFace == ToolsFace;
-            if (_showTools) _smartFace = GeneralFace;
-            SetCenterCount(files.Length == 1 ? "۱ فایل" : $"{files.Length} فایل");
+            _submenus.Clear();
+            _showTools = false;
+            RebuildFaces();
+            SetCenterCount(files.Length == 1 ? "۱ فایل" : $"{ToFa(files.Length)} فایل");
             ApplyFace();
+            AnimateSlicesIn();
         }
         e.Effects = DragDropEffects.None;
         e.Handled = true;
@@ -372,26 +394,22 @@ public partial class DonutMenuWindow : Window
         e.Handled = true;
     }
 
-    private bool SliceAccepts(Border border) =>
-        border.Tag is string action && (_currentFiles == null || ConverterService.IsApplicable(_currentFiles, action));
+    private SliceVisual? VisualOf(object sender) => _slices.FirstOrDefault(s => ReferenceEquals(s.Border, sender));
 
-    private void HighlightSlice(Border border)
+    private void HighlightSlice(SliceVisual slice)
     {
-        int idx = Array.IndexOf(_slices, border);
-        if (idx < 0) return;
-        border.Background = SliceHoverBg;
-        border.BorderBrush = SliceBorderHover;
-        _labels[idx].Foreground = LabelNormalFg;
-        AnimateSliceScale(idx, 1.14);
-        for (int i = 0; i < _slices.Length; i++)
-            if (i != idx) AnimateSliceScale(i, 0.94);
+        slice.Border.Background = SliceHoverBg;
+        slice.Border.BorderBrush = SliceBorderHover;
+        AnimateSliceScale(slice, 1.14);
+        foreach (var other in _slices)
+            if (!ReferenceEquals(other, slice)) AnimateSliceScale(other, 0.94);
+        CenterHint.Text = slice.Item.Tooltip;
     }
 
     private void Slice_MouseEnter(object sender, MouseEventArgs e)
     {
-        if (!IsInteractiveClickMode || IsShowingProgress || sender is not Border border) return;
-        if (IsShortcutMode && !SliceAccepts(border)) return;
-        HighlightSlice(border);
+        if (!IsInteractiveClickMode || IsShowingProgress || VisualOf(sender) is not { } slice) return;
+        HighlightSlice(slice);
     }
 
     private void Slice_MouseLeave(object sender, MouseEventArgs e)
@@ -402,49 +420,71 @@ public partial class DonutMenuWindow : Window
 
     private void Slice_DragEnter(object sender, DragEventArgs e)
     {
-        if (IsShowingProgress || sender is not Border border) return;
-        bool ok = SliceAccepts(border) && GetFiles(e) != null;
-        if (ok) HighlightSlice(border);
+        if (IsShowingProgress || VisualOf(sender) is not { } slice) return;
+        bool ok = GetFiles(e) != null;
+        if (ok)
+        {
+            HighlightSlice(slice);
+            if (slice.Item.IsSubmenu)
+            {
+                // spring-loaded: holding the files over a submenu slice opens it
+                _springTarget = slice.Border;
+                _springCenter = false;
+                _springTimer.Stop();
+                _springTimer.Start();
+            }
+        }
         e.Effects = ok ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
     }
 
     private void Slice_DragOver(object sender, DragEventArgs e)
     {
-        e.Effects = !IsShowingProgress && sender is Border b && SliceAccepts(b) && GetFiles(e) != null ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Effects = !IsShowingProgress && GetFiles(e) != null ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
     }
 
     private void Slice_DragLeave(object sender, DragEventArgs e)
     {
-        if (sender is not Border) return;
+        if (ReferenceEquals(_springTarget, sender)) { _springTimer.Stop(); _springTarget = null; }
         ResetAllSlices();
         e.Handled = true;
     }
 
-    private void AnimateSliceScale(int idx, double target)
+    private void SpringTimer_Tick(object? sender, EventArgs e)
     {
-        if (idx < 0 || idx >= _sliceScales.Length) return;
-        var anim = new DoubleAnimation(target, TimeSpan.FromMilliseconds(105))
+        _springTimer.Stop();
+        if (IsShowingProgress || _isFlipping) return;
+        if (_springCenter)
         {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-        };
-        _sliceScales[idx].BeginAnimation(ScaleTransform.ScaleXProperty, anim);
-        _sliceScales[idx].BeginAnimation(ScaleTransform.ScaleYProperty, anim);
+            _springCenter = false;
+            if (_submenus.Count > 0) Navigate(() => _submenus.Pop());
+            return;
+        }
+        if (_springTarget != null && VisualOf(_springTarget) is { Item.IsSubmenu: true } slice)
+        {
+            _springTarget = null;
+            OpenSubmenu(slice.Item);
+        }
+    }
+
+    private void AnimateSliceScale(SliceVisual slice, double target)
+    {
+        var anim = new DoubleAnimation(target, TimeSpan.FromMilliseconds(105)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
+        slice.Scale.BeginAnimation(ScaleTransform.ScaleXProperty, anim);
+        slice.Scale.BeginAnimation(ScaleTransform.ScaleYProperty, anim);
     }
 
     private void ResetAllSlices()
     {
-        for (int i = 0; i < _slices.Length; i++)
+        foreach (var s in _slices)
         {
-            bool ok = SliceAccepts(_slices[i]);
-            string action = _slices[i].Tag as string ?? string.Empty;
-            _slices[i].Background = ok ? SliceNormalBg : SliceDisabledBg;
-            _slices[i].BorderBrush = ok ? BorderForAction(action) : SliceBorderDisabled;
-            _labels[i].Foreground = ok ? LabelNormalFg : LabelDisabledFg;
-            _icons[i].Opacity = ok ? 1.0 : 0.4;
-            AnimateSliceScale(i, 1.0);
+            s.Border.Background = s.Item.IsSubmenu ? SliceSubmenuBg : SliceNormalBg;
+            s.Border.BorderBrush = BorderForAction(s.Item);
+            s.Label.Foreground = LabelNormalFg;
+            AnimateSliceScale(s, 1.0);
         }
+        SetDefaultHint();
     }
 
     private void Center_MouseEnter(object sender, MouseEventArgs e)
@@ -461,8 +501,18 @@ public partial class DonutMenuWindow : Window
 
     private void Center_DragEnter(object sender, DragEventArgs e)
     {
-        // هیچ تایمر خودکاری برای چرخش فعال نمی‌شود تا منو هرگز ناخواسته عوض نشود
-        if (!IsShowingProgress) CenterHub.BorderBrush = CenterBorderHover;
+        if (!IsShowingProgress)
+        {
+            CenterHub.BorderBrush = CenterBorderHover;
+            if (_submenus.Count > 0)
+            {
+                // holding the files over the centre inside a submenu goes back one ring
+                _springCenter = true;
+                _springTarget = null;
+                _springTimer.Stop();
+                _springTimer.Start();
+            }
+        }
         e.Effects = DragDropEffects.None;
         e.Handled = true;
     }
@@ -476,6 +526,7 @@ public partial class DonutMenuWindow : Window
     private void Center_DragLeave(object sender, DragEventArgs e)
     {
         CenterHub.BorderBrush = CenterBorderNormal;
+        if (_springCenter) { _springTimer.Stop(); _springCenter = false; }
         e.Handled = true;
     }
 
@@ -494,65 +545,81 @@ public partial class DonutMenuWindow : Window
             HideMenu();
     }
 
+    // ------------------------------------------------------------------ choosing a slice
+
     private async void Slice_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
-        if (!IsInteractiveClickMode || IsShowingProgress || sender is not Border border || border.Tag is not string action) return;
-
-        if (IsDemoMode)
-        {
-            EnterProgressMode($"آزمایش {action.ToUpperInvariant()}");
-            try
-            {
-                for (int p = 5; p <= 100; p += 5)
-                {
-                    UpdateProgressArc(p / 100.0);
-                    ProgressPercentText.Text = $"{p}٪";
-                    await Task.Delay(35);
-                }
-                await FinishProgressRingAsync(success: true);
-            }
-            finally
-            {
-                IsShowingProgress = false;
-                HideMenu();
-            }
-            return;
-        }
-
-        if (IsShortcutMode)
-        {
-            var files = _currentFiles;
-            if (files == null || files.Length == 0 || !SliceAccepts(border)) return;
-            IsShortcutMode = false;
-            ResetAllSlices();
-            await RunActionAsync(action, files);
-        }
+        if (!IsInteractiveClickMode || IsShowingProgress || VisualOf(sender) is not { } slice) return;
+        await ChooseAsync(slice.Item, _currentFiles, fromDrop: false);
     }
 
     private async void Slice_Drop(object sender, DragEventArgs e)
     {
-        if (IsShowingProgress || sender is not Border border || border.Tag is not string action) return;
+        if (IsShowingProgress || VisualOf(sender) is not { } slice) return;
         var files = GetFiles(e);
-        if (files == null || files.Length == 0 || !SliceAccepts(border))
-        {
-            e.Effects = DragDropEffects.None;
-            e.Handled = true;
-            return;
-        }
-
-        e.Effects = DragDropEffects.Copy;
+        e.Effects = files is { Length: > 0 } ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
-        ResetAllSlices();
+        if (files == null || files.Length == 0) return;
+        _springTimer.Stop();
 
         try
         {
             await Dispatcher.Yield(DispatcherPriority.Background);
-            await RunActionAsync(action, files);
+            await ChooseAsync(slice.Item, files, fromDrop: true);
         }
         catch (Exception ex)
         {
             AppLog.Error("Donut drop action failed", ex);
             Notifier.Show("خطا در اجرای عملیات: " + ex.Message);
+        }
+    }
+
+    private async Task ChooseAsync(DonutItem item, string[]? files, bool fromDrop)
+    {
+        if (IsDemoMode)
+        {
+            if (item.IsSubmenu) { OpenSubmenu(item); return; }
+            await RunDemoAsync(item);
+            return;
+        }
+
+        if (files == null || files.Length == 0) return;
+
+        if (item.IsSubmenu)
+        {
+            // A drop on a submenu slice keeps the files and switches to click mode for the second choice.
+            _currentFiles = files;
+            if (fromDrop)
+            {
+                IsShortcutMode = true;
+                Activate();
+            }
+            OpenSubmenu(item);
+            return;
+        }
+
+        IsShortcutMode = false;
+        ResetAllSlices();
+        await RunActionAsync(item.Action, files);
+    }
+
+    private async Task RunDemoAsync(DonutItem item)
+    {
+        EnterProgressMode("آزمایش " + item.Label);
+        try
+        {
+            for (int p = 5; p <= 100; p += 5)
+            {
+                UpdateProgressArc(p / 100.0);
+                ProgressPercentText.Text = $"{p}٪";
+                await Task.Delay(35);
+            }
+            await FinishProgressRingAsync(success: true);
+        }
+        finally
+        {
+            IsShowingProgress = false;
+            HideMenu();
         }
     }
 
@@ -570,17 +637,40 @@ public partial class DonutMenuWindow : Window
                 bool copied = ShellActions.TrySetClipboardText(string.Join(Environment.NewLine, files));
                 Notifier.Show(copied ? $"مسیر {files.Length} مورد در کلیپ‌بورد کپی شد." : "کلیپ‌بورد در دسترس نبود.");
                 return;
+
+            case "trim":
+                HideMenu();
+                if (!FfmpegSetupWindow.EnsureAvailable("برای برش ویدیو و صدا موتور FFmpeg لازم است.")) return;
+                var file = files.FirstOrDefault(File.Exists);
+                if (file != null) MediaTrimWindow.Open(file);
+                return;
+        }
+
+        if (ConverterService.ActionNeedsFfmpeg(files, action) && !FfmpegManager.IsAvailable())
+        {
+            HideMenu();
+            if (!FfmpegSetupWindow.EnsureAvailable($"برای «{ConverterService.ActionLabel(action)}» موتور FFmpeg لازم است.")) return;
+            // Installed from the prompt: run in the background and report with a notification.
+            BusyChanged?.Invoke(true);
+            try
+            {
+                var bg = await _converter.ConvertFilesAsync(files, action);
+                Notifier.Show(bg.Message, bg.Outputs.FirstOrDefault());
+            }
+            finally { BusyChanged?.Invoke(false); }
+            return;
         }
 
         EnterProgressMode(ConverterService.ActionLabel(action));
         BusyChanged?.Invoke(true);
         try
         {
+            string shortLabel = ShortLabel(action);
             var progress = new Progress<ConversionProgress>(p =>
             {
                 UpdateProgressArc(p.Overall);
                 ProgressPercentText.Text = $"{(int)Math.Round(p.Overall * 100)}٪";
-                ProgressLabelText.Text = p.FileCount > 1 ? $"{p.FileIndex + 1} از {p.FileCount}" : action.ToUpperInvariant();
+                ProgressLabelText.Text = p.FileCount > 1 ? $"{ToFa(p.FileIndex + 1)} از {ToFa(p.FileCount)}" : shortLabel;
             });
 
             var result = await _converter.ConvertFilesAsync(files, action, progress);
@@ -596,11 +686,22 @@ public partial class DonutMenuWindow : Window
         }
     }
 
+    private static string ShortLabel(string action)
+    {
+        var (verb, preset) = ConverterService.ParseAction(action);
+        if (verb == "compress") return "کم‌حجم‌سازی";
+        if (preset != null && ConverterService.PresetLabels.TryGetValue(preset, out var p)) return p;
+        return verb.Length <= 5 ? verb.ToUpperInvariant() : ConverterService.ActionLabel(verb);
+    }
+
+    // ------------------------------------------------------------------ progress ring
+
     private void EnterProgressMode(string label)
     {
         IsShowingProgress = true;
         IsDemoMode = false;
         IsShortcutMode = false;
+        _springTimer.Stop();
 
         MenuLayer.Visibility = Visibility.Collapsed;
         ProgressRingOverlay.Visibility = Visibility.Visible;
@@ -654,40 +755,61 @@ public partial class DonutMenuWindow : Window
     {
         if (IsShowingProgress) return;
         _isFlipping = false;
+        _springTimer.Stop();
+        _springTarget = null;
+        _springCenter = false;
         IsDemoMode = false;
         IsShortcutMode = false;
         _currentFiles = null;
+        _submenus.Clear();
+        _showTools = false;
         RootScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
         RootScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
         RootScale.ScaleX = 1;
         RootScale.ScaleY = 1;
         CenterHub.BorderBrush = CenterBorderNormal;
-        ResetAllSlices();
         ProgressRingOverlay.Visibility = Visibility.Collapsed;
         MenuLayer.Visibility = Visibility.Visible;
         if (IsVisible) Hide();
+        RebuildFaces();
+        ApplyFace();
     }
 
     private void Window_KeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Escape)
         {
+            e.Handled = true;
+            if (_submenus.Count > 0 && !IsShowingProgress) { Navigate(() => _submenus.Pop()); return; }
             IsDemoMode = false;
             IsShortcutMode = false;
             HideMenu();
         }
-        else if (e.Key == Key.Tab)
+        else if (e.Key == Key.Tab || e.Key == Key.Back)
         {
             e.Handled = true;
             FlipFace();
         }
+        else if (IsInteractiveClickMode && !IsShowingProgress && DigitOf(e.Key) is int d && d >= 1 && d <= _slices.Count)
+        {
+            e.Handled = true;
+            _ = ChooseAsync(_slices[d - 1].Item, _currentFiles, fromDrop: false);
+        }
     }
+
+    private static int? DigitOf(Key key) => key switch
+    {
+        >= Key.D1 and <= Key.D9 => key - Key.D0,
+        >= Key.NumPad1 and <= Key.NumPad9 => key - Key.NumPad0,
+        _ => null
+    };
 
     private void Window_MouseWheel(object sender, MouseWheelEventArgs e)
     {
         // جلوگیری از چرخش دوتایی با تاچ‌پد
         if ((DateTime.UtcNow - _lastWheelFlip).TotalMilliseconds < 240) return;
         _lastWheelFlip = DateTime.UtcNow;
+        if (_submenus.Count > 0) return; // wheel only switches the main rings
         FlipFace();
     }
 }

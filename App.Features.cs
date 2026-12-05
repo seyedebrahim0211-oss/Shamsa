@@ -65,6 +65,14 @@ public partial class App
         {
             if (TryHandleFolderArgs(args)) return true;
             bool Has(string a) => args.Any(x => x.Equals(a, StringComparison.OrdinalIgnoreCase));
+            // --trim "file": open the video/audio trim window (shortcuts, Explorer verbs, scripts)
+            int trimAt = Array.FindIndex(args, a => a.Equals("--trim", StringComparison.OrdinalIgnoreCase));
+            if (trimAt >= 0 && trimAt + 1 < args.Length && File.Exists(args[trimAt + 1]))
+            {
+                if (Views.FfmpegSetupWindow.EnsureAvailable("برای برش ویدیو و صدا موتور FFmpeg لازم است."))
+                    Views.MediaTrimWindow.Open(args[trimAt + 1]);
+                return true;
+            }
             if (Has("--recorder")) { OpenHub("capture.recorder"); return true; }
             if (Has("--screenshot")) { RecorderFeature.TakeScreenshot(); return true; }
             if (Has("--folder-studio-window")) { OpenHub("folders.studio"); return true; }

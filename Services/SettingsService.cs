@@ -8,15 +8,27 @@ public sealed class CompressionSettings
     public int Preset { get; set; } = 1;
     /// <summary>15..95 (کیفیت دلخواه تصویر و ویدیو)</summary>
     public int QualityPercent { get; set; } = 75;
-    /// <summary>0=ابعاد اصلی، 1=1920px، 2=1280px، 3=1024px، 4=720px، 5=75%، 6=50%</summary>
+    /// <summary>0=ابعاد اصلی، 1=1920px، 2=1280px، 3=1024px، 4=720px، 5=75%، 6=50%، 7=854px (480p)، 8=512px</summary>
     public int ResolutionMode { get; set; } = 2;
     /// <summary>0=هوشمند، 1=WEBP، 2=JPG، 3=حفظ فرمت اصلی</summary>
     public int ImageFormatMode { get; set; } = 0;
     /// <summary>0=خودکار (کیفیت ثابت)، یا سقف مگابایت ویدیو (10, 25, 50, 100)</summary>
     public int TargetVideoSizeMb { get; set; } = 0;
+    /// <summary>0=H.264 (سازگار با همه‌جا)، 1=H.265/HEVC (هم‌کیفیت با حجم کمتر)</summary>
+    public int VideoCodec { get; set; } = 0;
+    /// <summary>خروجی کم‌حجم‌سازی صدا: 0=MP3، 1=M4A (AAC)، 2=Opus</summary>
+    public int AudioFormatMode { get; set; } = 0;
+    /// <summary>0=خودکار از روی کیفیت؛ در غیر این صورت بیت‌ریت ثابت صدا (kbps)</summary>
+    public int AudioKbps { get; set; } = 0;
+    /// <summary>کم‌حجم‌سازی PDF و فایل‌های آفیس: 0=کیفیت چاپ، 1=متعادل، 2=حداکثر</summary>
+    public int DocumentLevel { get; set; } = 1;
 
     public int EffectiveVideoCrf => Math.Clamp((int)Math.Round(38.0 - (QualityPercent - 15) * (18.0 / 80.0)), 18, 38);
-    public int EffectiveAudioKbps => QualityPercent >= 82 ? 192 : QualityPercent >= 68 ? 128 : QualityPercent >= 50 ? 96 : 64;
+    public int EffectiveAudioKbps => AudioKbps > 0
+        ? Math.Clamp(AudioKbps, 24, 320)
+        : QualityPercent >= 82 ? 192 : QualityPercent >= 68 ? 128 : QualityPercent >= 50 ? 96 : 64;
+
+    public CompressionSettings Clone() => (CompressionSettings)MemberwiseClone();
     public int EffectiveJpgQ => Math.Clamp((int)Math.Round(16.0 - (QualityPercent - 15) * (14.0 / 80.0)), 2, 18);
 
     public void ApplyPreset(int preset)

@@ -1,4 +1,4 @@
-<Window x:Class="Shamsa.Views.DonutMenuWindow"
+﻿<Window x:Class="Shamsa.Views.DonutMenuWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         WindowStyle="None"
@@ -40,9 +40,6 @@
         </LinearGradientBrush>
 
         <Style x:Key="SliceStyle" TargetType="Border">
-            <Setter Property="Width" Value="84"/>
-            <Setter Property="Height" Value="84"/>
-            <Setter Property="CornerRadius" Value="42"/>
             <Setter Property="BorderThickness" Value="2"/>
             <Setter Property="AllowDrop" Value="True"/>
             <Setter Property="Cursor" Value="Hand"/>
@@ -122,55 +119,17 @@
                                    HorizontalAlignment="Center"/>
                     </Border>
                     <TextBlock x:Name="CenterHint" Text="Tab ⟳ چرخش" Foreground="#FFE2E8F0" FontSize="10"
-                               HorizontalAlignment="Center" TextAlignment="Center" Margin="0,6,0,0"/>
+                               HorizontalAlignment="Center" TextAlignment="Center" Margin="0,6,0,0"
+                               TextWrapping="Wrap" MaxWidth="92" MaxHeight="40" TextTrimming="CharacterEllipsis"/>
                 </StackPanel>
             </Border>
 
-            <!-- ۵ دایره پیرامونی (فاصله دقیق ۷۲ درجه روی شعاع ۱۱۸ پیکسل) -->
-            <Border x:Name="Slice0" Style="{StaticResource SliceStyle}" Canvas.Left="138" Canvas.Top="20"
-                    Drop="Slice_Drop" DragEnter="Slice_DragEnter" DragLeave="Slice_DragLeave" DragOver="Slice_DragOver"
-                    MouseEnter="Slice_MouseEnter" MouseLeave="Slice_MouseLeave" MouseLeftButtonUp="Slice_MouseLeftButtonUp">
-                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-                    <TextBlock x:Name="Slice0Icon" Style="{StaticResource SliceIcon}"/>
-                    <TextBlock x:Name="Slice0Text" Style="{StaticResource SliceLabel}"/>
-                </StackPanel>
-            </Border>
-
-            <Border x:Name="Slice1" Style="{StaticResource SliceStyle}" Canvas.Left="250.2" Canvas.Top="101.5"
-                    Drop="Slice_Drop" DragEnter="Slice_DragEnter" DragLeave="Slice_DragLeave" DragOver="Slice_DragOver"
-                    MouseEnter="Slice_MouseEnter" MouseLeave="Slice_MouseLeave" MouseLeftButtonUp="Slice_MouseLeftButtonUp">
-                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-                    <TextBlock x:Name="Slice1Icon" Style="{StaticResource SliceIcon}"/>
-                    <TextBlock x:Name="Slice1Text" Style="{StaticResource SliceLabel}"/>
-                </StackPanel>
-            </Border>
-
-            <Border x:Name="Slice2" Style="{StaticResource SliceStyle}" Canvas.Left="207.4" Canvas.Top="233.5"
-                    Drop="Slice_Drop" DragEnter="Slice_DragEnter" DragLeave="Slice_DragLeave" DragOver="Slice_DragOver"
-                    MouseEnter="Slice_MouseEnter" MouseLeave="Slice_MouseLeave" MouseLeftButtonUp="Slice_MouseLeftButtonUp">
-                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-                    <TextBlock x:Name="Slice2Icon" Style="{StaticResource SliceIcon}"/>
-                    <TextBlock x:Name="Slice2Text" Style="{StaticResource SliceLabel}"/>
-                </StackPanel>
-            </Border>
-
-            <Border x:Name="Slice3" Style="{StaticResource SliceStyle}" Canvas.Left="68.6" Canvas.Top="233.5"
-                    Drop="Slice_Drop" DragEnter="Slice_DragEnter" DragLeave="Slice_DragLeave" DragOver="Slice_DragOver"
-                    MouseEnter="Slice_MouseEnter" MouseLeave="Slice_MouseLeave" MouseLeftButtonUp="Slice_MouseLeftButtonUp">
-                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-                    <TextBlock x:Name="Slice3Icon" Style="{StaticResource SliceIcon}"/>
-                    <TextBlock x:Name="Slice3Text" Style="{StaticResource SliceLabel}"/>
-                </StackPanel>
-            </Border>
-
-            <Border x:Name="Slice4" Style="{StaticResource SliceStyle}" Canvas.Left="25.8" Canvas.Top="101.5"
-                    Drop="Slice_Drop" DragEnter="Slice_DragEnter" DragLeave="Slice_DragLeave" DragOver="Slice_DragOver"
-                    MouseEnter="Slice_MouseEnter" MouseLeave="Slice_MouseLeave" MouseLeftButtonUp="Slice_MouseLeftButtonUp">
-                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-                    <TextBlock x:Name="Slice4Icon" Style="{StaticResource SliceIcon}"/>
-                    <TextBlock x:Name="Slice4Text" Style="{StaticResource SliceLabel}"/>
-                </StackPanel>
-            </Border>
+            <!-- دایره‌های پیرامونی به‌صورت پویا (۳ تا ۸ گزینه، بسته به نوع فایل) در کد ساخته می‌شوند -->
+            <Canvas x:Name="SliceLayer" Width="360" Height="360" RenderTransformOrigin="0.5,0.5">
+                <Canvas.RenderTransform>
+                    <ScaleTransform x:Name="SliceLayerScale" ScaleX="1" ScaleY="1"/>
+                </Canvas.RenderTransform>
+            </Canvas>
         </Canvas>
 
         <!-- حلقه پیشرفت زنده بزرگ و خوانا (136×136) دقیقاً روی نقطه رها کردن فایل -->

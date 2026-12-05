@@ -283,6 +283,20 @@ internal static class NativeMethods
         }
     }
 
+    /// <summary>Dark caption bar and rounded corners for ordinary (non-transparent) tool windows.</summary>
+    public static void TryDarkTitleBar(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero) return;
+        try
+        {
+            int dark = 1;
+            DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
+            int round = DWMWCP_ROUND;
+            DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref round, sizeof(int));
+        }
+        catch { }
+    }
+
     public static void TryRoundCorners(IntPtr hwnd)
     {
         try
