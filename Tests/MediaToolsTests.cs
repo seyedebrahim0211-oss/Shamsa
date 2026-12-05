@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Windows.Media;
@@ -10,6 +10,7 @@ using Xunit;
 namespace Shamsa.Tests;
 
 /// <summary>Radial menu choices, FFmpeg argument building and the document tools.</summary>
+[Collection("MediaSettings")]
 public class MediaToolsTests : IDisposable
 {
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "negar-media-tests-" + Guid.NewGuid().ToString("N"));
@@ -305,7 +306,7 @@ public class MediaToolsTests : IDisposable
 
     // ------------------------------------------------------------------ real FFmpeg (skipped when not installed)
 
-    private static string? Ffmpeg => FfmpegManager.GetFfmpegPath(refresh: true);
+    private static string? Ffmpeg => Release312Tests.RequireFfmpeg();
 
     private static void Run(string ffmpeg, params string[] args)
     {

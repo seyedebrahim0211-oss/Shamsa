@@ -22,6 +22,15 @@ public sealed class CompressionSettings
     public int AudioKbps { get; set; } = 0;
     /// <summary>کم‌حجم‌سازی PDF و فایل‌های آفیس: 0=کیفیت چاپ، 1=متعادل، 2=حداکثر</summary>
     public int DocumentLevel { get; set; } = 1;
+    /// <summary>برش کادر به نسبت ثابت پیش از تغییر اندازه: 0=حفظ، 1=9:16 (استوری)، 2=4:5 (پست)، 3=1:1، 4=16:9</summary>
+    public int AspectMode { get; set; } = 0;
+
+    /// <summary>
+    /// Encoder chosen for this run (h264_nvenc, hevc_qsv, …); set by the converter after probing the GPU,
+    /// never saved. Null = software x264/x265.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? HardwareEncoder { get; set; }
 
     public int EffectiveVideoCrf => Math.Clamp((int)Math.Round(38.0 - (QualityPercent - 15) * (18.0 / 80.0)), 18, 38);
     public int EffectiveAudioKbps => AudioKbps > 0
@@ -42,6 +51,18 @@ public sealed class CompressionSettings
             case 3: QualityPercent = 42; break;
         }
     }
+}
+
+/// <summary>A named compression recipe made by the user. Kind: 0=همه، 1=ویدیو، 2=تصویر، 3=صدا.</summary>
+public sealed class CustomPreset
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
+    public string Name { get; set; } = "پریست من";
+    public string Icon { get; set; } = "⭐";
+    public int Kind { get; set; } = 1;
+    public CompressionSettings Settings { get; set; } = new();
+
+    public CustomPreset Clone() => new() { Id = Id, Name = Name, Icon = Icon, Kind = Kind, Settings = Settings.Clone() };
 }
 
 public sealed class AppSettings
@@ -98,6 +119,23 @@ public sealed class AppSettings
     public bool MoveOriginalsToRecycleBin { get; set; }
 
     public CompressionSettings Compression { get; set; } = new();
+    /// <summary>User-made compression presets shown in the radial menu (compress:u.&lt;id&gt;).</summary>
+    public List<CustomPreset> CustomPresets { get; set; } = new();
+    /// <summary>Use NVENC / Quick Sync / AMF when the GPU supports it (falls back to the CPU on any failure).</summary>
+    public bool HardwareEncoding { get; set; } = true;
+    /// <summary>Optional HTTPS mirror holding update.json and the release files (for networks where GitHub is slow or blocked).</summary>
+    public string UpdateMirrorUrl { get; set; } = string.Empty;
+    /// <summary>"Negarkhaneh" submenu on video, audio, image and PDF files in Explorer's right-click menu.</summary>
+    public bool ExplorerMenuEnabled { get; set; } = true;
+    public string WatermarkText { get; set; } = string.Empty;
+    public string WatermarkImagePath { get; set; } = string.Empty;
+    /// <summary>0=بالا چپ، 1=بالا راست، 2=پایین چپ، 3=پایین راست، 4=وسط</summary>
+    public int WatermarkPosition { get; set; } = 3;
+    public int WatermarkOpacity { get; set; } = 80;
+    /// <summary>Logo width / text height as a percentage of the frame width.</summary>
+    public int WatermarkSizePercent { get; set; } = 16;
+    public int SubtitleFontSize { get; set; } = 22;
+    public string SubtitleColorHex { get; set; } = "#FFFFFF";
 
     public bool AutoOrganizeEnabled { get; set; }
     public string AutoOrganizeFolder { get; set; } = string.Empty;
@@ -171,7 +209,18 @@ public static class SettingsService
                     loaded.PreviewMaxSidePx = Math.Clamp(loaded.PreviewMaxSidePx <= 0 ? 320 : loaded.PreviewMaxSidePx, 150, 560);
                     loaded.Compression ??= new CompressionSettings();
                     loaded.Compression.QualityPercent = Math.Clamp(loaded.Compression.QualityPercent, 15, 95);
-                    loaded.Compression.ResolutionMode = Math.Clamp(loaded.Compression.ResolutionMode, 0, 6);
+                    loaded.Compression.ResolutionMode = Math.Clamp(loaded.Compression.ResolutionMode, 0, 10);
+                    loaded.Compression.AspectMode = Math.Clamp(loaded.Compression.AspectMode, 0, 4);
+                    loaded.CustomPresets = (loaded.CustomPresets ?? new()).Where(p => p != null && !string.IsNullOrWhiteSpace(p.Id))
+                        .Select(p => { p.Settings ??= new CompressionSettings(); return p; }).ToList();
+                    loaded.UpdateMirrorUrl ??= string.Empty;
+                    loaded.WatermarkText ??= string.Empty;
+                    loaded.WatermarkImagePath ??= string.Empty;
+                    loaded.WatermarkPosition = Math.Clamp(loaded.WatermarkPosition, 0, 4);
+                    loaded.WatermarkOpacity = Math.Clamp(loaded.WatermarkOpacity, 10, 100);
+                    loaded.WatermarkSizePercent = Math.Clamp(loaded.WatermarkSizePercent, 4, 50);
+                    loaded.SubtitleFontSize = Math.Clamp(loaded.SubtitleFontSize, 12, 48);
+                    if (!ThemeService.TryParseAccent(loaded.SubtitleColorHex, out _)) loaded.SubtitleColorHex = "#FFFFFF";
                     loaded.Compression.ImageFormatMode = Math.Clamp(loaded.Compression.ImageFormatMode, 0, 3);
                     loaded.Compression.Preset = Math.Clamp(loaded.Compression.Preset, 0, 4);
                     loaded.ShelfItems ??= new List<string>();

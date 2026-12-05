@@ -1,4 +1,4 @@
-namespace Shamsa.Services;
+﻿namespace Shamsa.Services;
 
 /// <summary>One slice of the radial menu. <see cref="Submenu"/> opens another ring instead of running an action.</summary>
 public sealed record DonutItem(string Icon, string Label, string Action, string Tooltip, string? Submenu = null)
@@ -23,6 +23,10 @@ public static class DonutMenuCatalog
     public static DonutSelection Classify(IReadOnlyList<string> files)
     {
         if (files == null || files.Count == 0) return DonutSelection.Empty;
+        // A video dropped together with its .srt is still a video selection (the subtitle feeds "subtitles").
+        var media = files.Where(f => !SubtitleTools.IsSubtitle(f)).ToList();
+        if (media.Count > 0 && media.Count < files.Count && media.All(f => ClassifyOne(f) == DonutSelection.Video))
+            return DonutSelection.Video;
         var kinds = files.Select(ClassifyOne).Distinct().ToList();
         if (kinds.Count == 1) return kinds[0];
         if (kinds.All(k => k is DonutSelection.Image or DonutSelection.Gif)) return DonutSelection.Image;
@@ -68,6 +72,14 @@ public static class DonutMenuCatalog
     private static readonly DonutItem Shelf = new("🧺", "قفسه", "shelf", "نگه‌داشتن در قفسهٔ موقت برای کشیدن بعدی");
     private static readonly DonutItem CopyPath = new("📋", "کپی مسیر", "copypath", "کپی مسیر کامل در کلیپ‌بورد");
     private static readonly DonutItem Trim = new("✂", "برش", "trim", "برش دقیق با پیش‌نمایش (فقط یک فایل)");
+    private static readonly DonutItem Share = new("📤", "اشتراک", "share", "آماده برای تلگرام، واتس‌اپ و اینستاگرام", "share");
+    private static readonly DonutItem Subtitle = new("💬", "زیرنویس", "subtitle", "چسباندن یا افزودن زیرنویس SRT/ASS (فارسی درست نمایش داده می‌شود)", "subtitle");
+    private static readonly DonutItem Crop = new("⬚", "کادر", "crop", "برش کادر به ۹:۱۶، ۴:۵، ۱:۱ یا ۱۶:۹", "crop");
+    private static readonly DonutItem Speed = new("⏩", "سرعت", "speed", "آهسته یا تند کردن (صدا هم‌زمان تنظیم می‌شود)", "speed");
+    private static readonly DonutItem Watermark = new("©", "واترمارک", "watermark", "افزودن لوگو یا متن (از تنظیمات ابزارهای رسانه)");
+    private static readonly DonutItem Join = new("🔗", "چسباندن", "join", "چسباندن ویدیوها به ترتیب نام");
+    private static readonly DonutItem Ocr = new("🔤", "متن", "ocr", "استخراج متن فارسی و انگلیسی (OCR ویندوز، بدون اینترنت)");
+    private static readonly DonutItem PdfPages = new("📑", "صفحات", "pdfpages", "جدا کردن، چرخش، انتخاب صفحه‌ها و رمز", "pdfpages");
 
     // ------------------------------------------------------------------ faces
 
@@ -78,8 +90,9 @@ public static class DonutMenuCatalog
         {
             DonutSelection.Video => new[]
             {
-                Convert, Compress, Trim,
+                Convert, Compress, Trim, Share,
                 new DonutItem("🎵", "صدا", "audio", "استخراج صدای ویدیو", "audio"),
+                Subtitle,
                 new DonutItem("🎞", "GIF", "gif", "ساخت GIF متحرک"),
                 new DonutItem("📸", "عکس فریم", "jpg", "ذخیرهٔ یک فریم شاخص به‌صورت JPG")
             },
@@ -87,9 +100,10 @@ public static class DonutMenuCatalog
             {
                 Convert, Compress,
                 new DonutItem("📐", "اندازه", "resize", "تغییر ابعاد تصویر", "resize"),
+                Share,
                 new DonutItem("📄", "PDF", "pdf", "ساخت یک PDF از تصاویر (هر تصویر یک صفحه)"),
                 new DonutItem("⟳", "چرخش", "rotate", "چرخش ۹۰ درجه در جهت ساعت"),
-                Zip
+                Ocr, Zip
             },
             DonutSelection.Gif => new[]
             {
@@ -102,14 +116,14 @@ public static class DonutMenuCatalog
                 Convert, Compress, Trim,
                 new DonutItem("🔊", "بلندی صدا", "normalize", "یکسان‌سازی بلندی صدا (استاندارد پخش)"),
                 new DonutItem("⏭", "حذف سکوت", "silence", "حذف سکوت ابتدا و انتهای فایل"),
-                Zip
+                Speed, Zip
             },
             DonutSelection.Pdf => new[]
             {
                 Compress,
                 new DonutItem("🔗", "ادغام", "pdfmerge", "یکی کردن PDFها به ترتیب نام"),
                 new DonutItem("🖼", "به عکس", "pdfimages", "ذخیرهٔ هر صفحه به‌صورت JPG"),
-                Zip, Shelf, CopyPath
+                Ocr, PdfPages, Zip, Shelf, CopyPath
             },
             DonutSelection.Office => new[] { Compress, Zip, Shelf, CopyPath },
             DonutSelection.MixedMedia => new[]
@@ -133,16 +147,19 @@ public static class DonutMenuCatalog
         {
             DonutSelection.Video => new[]
             {
+                Join, Crop, Speed, Watermark,
                 new DonutItem("🔇", "بی‌صدا", "mute", "حذف صدای ویدیو (بدون افت کیفیت)"),
                 new DonutItem("⟳", "چرخش", "rotate", "چرخش ۹۰ درجه در جهت ساعت"),
-                Zip, Shelf, CopyPath
+                Shelf, CopyPath, Zip
             },
             DonutSelection.Image => new[]
             {
+                Crop, Watermark,
                 new DonutItem("◐", "سیاه‌سفید", "gray", "تبدیل به سیاه و سفید"),
                 new DonutItem("🛡", "حذف EXIF", "strip", "پاک کردن اطلاعات دوربین و مکان (GPS) پیش از اشتراک"),
                 ZipEach, Shelf, CopyPath
             },
+            DonutSelection.Pdf => new[] { ZipEach, Shelf, CopyPath },
             DonutSelection.Audio => new[] { ZipEach, Shelf, CopyPath },
             _ => new[] { ZipEach, Zip, Shelf, CopyPath }
         };
@@ -160,55 +177,69 @@ public static class DonutMenuCatalog
         {
             case "compress":
                 title = "کم‌حجم‌سازی";
-                items = s switch
+                items = WithCustomPresets(CompressPresets(s), s, out _);
+                break;
+
+            case "compress-more":
+                title = "پریست‌های من";
+                WithCustomPresets(CompressPresets(s), s, out var overflow);
+                items = overflow;
+                break;
+
+            case "share":
+                title = "اشتراک در";
+                items = new[]
                 {
-                    DonutSelection.Video => new[]
-                    {
-                        Preset("✨", "هوشمند", "compress:smart", "بر اساس تنظیمات کم‌حجم‌سازی شما"),
-                        Preset("🖥", "1080p", "compress:v1080", "حداکثر ۱۹۲۰ پیکسل، کیفیت خوب"),
-                        Preset("📱", "720p", "compress:v720", "حداکثر ۱۲۸۰ پیکسل، مناسب پیام‌رسان‌ها"),
-                        Preset("🪶", "480p", "compress:v480", "حداکثر ۸۵۴ پیکسل، بسیار سبک"),
-                        Preset("⚡", "H.265", "compress:hevc", "هم‌کیفیت با حجم تقریباً نصف (پخش روی دستگاه‌های جدید)"),
-                        Preset("🎯", "≤ ۲۵MB", "compress:mb25", "حجم نهایی حداکثر ۲۵ مگابایت"),
-                        Preset("🎯", "≤ ۱۰MB", "compress:mb10", "حجم نهایی حداکثر ۱۰ مگابایت")
-                    },
-                    DonutSelection.Image or DonutSelection.Gif => new[]
-                    {
-                        Preset("✨", "هوشمند", "compress:smart", "بر اساس تنظیمات کم‌حجم‌سازی شما"),
-                        Preset("🌐", "WEBP", "compress:webp", "کم‌حجم‌ترین فرمت برای وب و پیام‌رسان"),
-                        Preset("📷", "JPG", "compress:jpg", "سازگار با همه‌جا"),
-                        Preset("📎", "حفظ فرمت", "compress:keep", "همان فرمت اصلی با حجم کمتر"),
-                        Preset("🖥", "۱۹۲۰px", "compress:px1920", "حداکثر ۱۹۲۰ پیکسل"),
-                        Preset("½", "نصف ابعاد", "compress:half", "نصف طول و عرض"),
-                        Preset("🪶", "حداکثر", "compress:max", "کمترین حجم ممکن (WEBP، ۱۲۸۰px)")
-                    },
-                    DonutSelection.Audio => new[]
-                    {
-                        Preset("✨", "هوشمند", "compress:smart", "بر اساس تنظیمات کم‌حجم‌سازی شما"),
-                        Preset("🎵", "MP3 128", "compress:a128", "کیفیت خوب موسیقی"),
-                        Preset("🎙", "MP3 64", "compress:a64", "مناسب گفتار و پادکست"),
-                        Preset("🍏", "M4A 96", "compress:aac96", "AAC، هم‌کیفیت با حجم کمتر"),
-                        Preset("🪶", "OPUS 48", "compress:opus48", "کمترین حجم با کیفیت قابل قبول")
-                    },
-                    DonutSelection.Pdf or DonutSelection.Office => new[]
-                    {
-                        Preset("🖨", "کیفیت چاپ", "compress:print", "تصاویر داخل فایل تا ۲۴۰۰ پیکسل"),
-                        Preset("⚖", "متعادل", "compress:balanced", "پیشنهادی: تصاویر تا ۱۶۰۰ پیکسل"),
-                        Preset("🪶", "حداکثر", "compress:max", "کمترین حجم برای ارسال (تصاویر تا ۱۱۰۰ پیکسل)")
-                    },
-                    DonutSelection.MixedMedia => new[]
-                    {
-                        Preset("✨", "هوشمند", "compress:smart", "هر فایل به روش مناسب خودش"),
-                        Preset("💎", "کیفیت بالا", "compress:high", "کاهش ملایم حجم"),
-                        Preset("⚖", "متعادل", "compress:balanced", "پیشنهادی"),
-                        Preset("🪶", "حداکثر", "compress:max", "کمترین حجم")
-                    },
-                    _ => new[]
-                    {
-                        Preset("📦", "ZIP یکجا", "zip", "همه در یک فایل ZIP با بیشترین فشرده‌سازی"),
-                        Preset("🗂", "ZIP جدا", "zipeach", "یک ZIP برای هر مورد"),
-                        Preset("🗜", "هر فایل", "compress:balanced", "کم‌حجم‌سازی هر فایل به روش مناسب خودش (و رسانه‌ها و اسناد داخل پوشه‌ها)")
-                    }
+                    Preset("✈", "تلگرام", "compress:tg", "۷۲۰p با کیفیت خوب؛ عکس JPG تا ۱۲۸۰ پیکسل"),
+                    Preset("💬", "واتس‌اپ", "compress:wa", "ویدیو زیر ۱۶ مگابایت (سقف ارسال واتس‌اپ)"),
+                    Preset("📱", "استوری", "compress:igstory", "عمودی ۹:۱۶ (۱۰۸۰×۱۹۲۰) برای استوری و ریلز؛ کادر از وسط بریده می‌شود"),
+                    Preset("🖼", "پست ۴:۵", "compress:igpost", "پست عمودی اینستاگرام (۱۰۸۰×۱۳۵۰)"),
+                    Preset("⬛", "مربع", "compress:igsquare", "مربع ۱:۱ (۱۰۸۰×۱۰۸۰)")
+                };
+                break;
+
+            case "subtitle":
+                title = "زیرنویس";
+                items = new[]
+                {
+                    Preset("💬", "روی تصویر", "subburn:std", "زیرنویس روی خود تصویر (برای اینستاگرام و تلگرام)"),
+                    Preset("🔠", "درشت", "subburn:big", "روی تصویر با قلم درشت‌تر"),
+                    Preset("⬛", "با کادر", "subburn:box", "روی تصویر با کادر نیمه‌شفاف تیره (خوانا روی هر صحنه)"),
+                    Preset("⬆", "بالا", "subburn:top", "روی تصویر، بالای کادر"),
+                    Preset("🎚", "جدا", "subsoft", "زیرنویس به‌صورت ترک جدا؛ پخش‌کننده می‌تواند خاموشش کند (بدون رمزگذاری دوباره)")
+                };
+                break;
+
+            case "crop":
+                title = "برش کادر";
+                items = new[]
+                {
+                    Preset("📱", "۹:۱۶", "crop:916", "عمودی برای استوری، ریلز و شورتس"),
+                    Preset("🖼", "۴:۵", "crop:45", "پست عمودی"),
+                    Preset("⬛", "۱:۱", "crop:11", "مربع"),
+                    Preset("🖥", "۱۶:۹", "crop:169", "افقی برای یوتیوب و نمایشگر")
+                };
+                break;
+
+            case "speed":
+                title = "سرعت";
+                items = new[]
+                {
+                    Preset("🐢", "۰٫۵×", "speed:0.5", "نصف سرعت (آهسته)"),
+                    Preset("🚶", "۱٫۵×", "speed:1.5", "یک‌ونیم برابر"),
+                    Preset("🐇", "۲×", "speed:2", "دو برابر سرعت")
+                };
+                break;
+
+            case "pdfpages":
+                title = "صفحات PDF";
+                items = new[]
+                {
+                    Preset("✂", "جدا کردن", "pdfsplit", "هر صفحه یک PDF جدا"),
+                    Preset("⟳", "چرخش", "pdfrotate", "چرخش همهٔ صفحه‌ها ۹۰ درجه"),
+                    Preset("🔢", "انتخاب", "pdfextract", "انتخاب، حذف یا جابه‌جایی صفحه‌ها (مثلاً 3, 1-2, 9-7)"),
+                    Preset("🔒", "رمزگذاری", "pdflock", "رمز برای باز کردن (AES-256)"),
+                    Preset("🔓", "برداشتن رمز", "pdfunlock", "با رمز فعلی، نسخهٔ بدون رمز می‌سازد")
                 };
                 break;
 
@@ -286,6 +317,93 @@ public static class DonutMenuCatalog
         return list.Count == 0 ? null : new DonutFace(title, list, id);
     }
 
+    /// <summary>Built-in compression presets for a selection (custom presets are added by WithCustomPresets).</summary>
+    private static DonutItem[] CompressPresets(DonutSelection s)
+    {
+        return s switch
+        {
+            DonutSelection.Video => new[]
+            {
+                Preset("✨", "هوشمند", "compress:smart", "بر اساس تنظیمات کم‌حجم‌سازی شما"),
+                Preset("🖥", "1080p", "compress:v1080", "حداکثر ۱۹۲۰ پیکسل، کیفیت خوب"),
+                Preset("📱", "720p", "compress:v720", "حداکثر ۱۲۸۰ پیکسل، مناسب پیام‌رسان‌ها"),
+                Preset("🪶", "480p", "compress:v480", "حداکثر ۸۵۴ پیکسل، بسیار سبک"),
+                Preset("⚡", "H.265", "compress:hevc", "هم‌کیفیت با حجم تقریباً نصف (پخش روی دستگاه‌های جدید)"),
+                Preset("🎯", "≤ ۲۵MB", "compress:mb25", "حجم نهایی حداکثر ۲۵ مگابایت"),
+                Preset("🎯", "≤ ۱۰MB", "compress:mb10", "حجم نهایی حداکثر ۱۰ مگابایت")
+            },
+            DonutSelection.Image or DonutSelection.Gif => new[]
+            {
+                Preset("✨", "هوشمند", "compress:smart", "بر اساس تنظیمات کم‌حجم‌سازی شما"),
+                Preset("🌐", "WEBP", "compress:webp", "کم‌حجم‌ترین فرمت برای وب و پیام‌رسان"),
+                Preset("📷", "JPG", "compress:jpg", "سازگار با همه‌جا"),
+                Preset("📎", "حفظ فرمت", "compress:keep", "همان فرمت اصلی با حجم کمتر"),
+                Preset("🖥", "۱۹۲۰px", "compress:px1920", "حداکثر ۱۹۲۰ پیکسل"),
+                Preset("½", "نصف ابعاد", "compress:half", "نصف طول و عرض"),
+                Preset("🪶", "حداکثر", "compress:max", "کمترین حجم ممکن (WEBP، ۱۲۸۰px)")
+            },
+            DonutSelection.Audio => new[]
+            {
+                Preset("✨", "هوشمند", "compress:smart", "بر اساس تنظیمات کم‌حجم‌سازی شما"),
+                Preset("🎵", "MP3 128", "compress:a128", "کیفیت خوب موسیقی"),
+                Preset("🎙", "MP3 64", "compress:a64", "مناسب گفتار و پادکست"),
+                Preset("🍏", "M4A 96", "compress:aac96", "AAC، هم‌کیفیت با حجم کمتر"),
+                Preset("🪶", "OPUS 48", "compress:opus48", "کمترین حجم با کیفیت قابل قبول")
+            },
+            DonutSelection.Pdf or DonutSelection.Office => new[]
+            {
+                Preset("🖨", "کیفیت چاپ", "compress:print", "تصاویر داخل فایل تا ۲۴۰۰ پیکسل"),
+                Preset("⚖", "متعادل", "compress:balanced", "پیشنهادی: تصاویر تا ۱۶۰۰ پیکسل"),
+                Preset("🪶", "حداکثر", "compress:max", "کمترین حجم برای ارسال (تصاویر تا ۱۱۰۰ پیکسل)")
+            },
+            DonutSelection.MixedMedia => new[]
+            {
+                Preset("✨", "هوشمند", "compress:smart", "هر فایل به روش مناسب خودش"),
+                Preset("💎", "کیفیت بالا", "compress:high", "کاهش ملایم حجم"),
+                Preset("⚖", "متعادل", "compress:balanced", "پیشنهادی"),
+                Preset("🪶", "حداکثر", "compress:max", "کمترین حجم")
+            },
+            _ => new[]
+            {
+                Preset("📦", "ZIP یکجا", "zip", "همه در یک فایل ZIP با بیشترین فشرده‌سازی"),
+                Preset("🗂", "ZIP جدا", "zipeach", "یک ZIP برای هر مورد"),
+                Preset("🗜", "هر فایل", "compress:balanced", "کم‌حجم‌سازی هر فایل به روش مناسب خودش (و رسانه‌ها و اسناد داخل پوشه‌ها)")
+            }
+        };
+    }
+
+    /// <summary>
+    /// Adds the user's presets for this kind of file after the built-in ones. When the ring would pass
+    /// <see cref="MaxSlices"/>, the last slice becomes "more" and the rest go to the compress-more ring.
+    /// </summary>
+    private static DonutItem[] WithCustomPresets(DonutItem[] builtIn, DonutSelection s, out DonutItem[] overflow)
+    {
+        int kind = s switch
+        {
+            DonutSelection.Video => 1,
+            DonutSelection.Image or DonutSelection.Gif => 2,
+            DonutSelection.Audio => 3,
+            DonutSelection.MixedMedia => 0,
+            _ => -1
+        };
+        overflow = Array.Empty<DonutItem>();
+        if (kind < 0) return builtIn;
+        var custom = SettingsService.Current.CustomPresets
+            .Where(p => p.Kind == 0 || p.Kind == kind)
+            .Select(p => new DonutItem(string.IsNullOrWhiteSpace(p.Icon) ? "⭐" : p.Icon, p.Name, "compress:u." + p.Id, "پریست شما: " + p.Name))
+            .ToArray();
+        if (custom.Length == 0) return builtIn;
+        var all = builtIn.Concat(custom).ToArray();
+        if (all.Length <= MaxSlices) return all;
+        // keep every custom preset reachable: the 8th slice opens the rest
+        overflow = all.Skip(MaxSlices - 1).Where(i => i.Action.StartsWith("compress:u.", StringComparison.Ordinal)).ToArray();
+        var head = all.Take(MaxSlices - 1).ToList();
+        var moreFromBuiltIn = all.Skip(MaxSlices - 1).Where(i => !i.Action.StartsWith("compress:u.", StringComparison.Ordinal)).ToList();
+        if (moreFromBuiltIn.Count > 0) overflow = moreFromBuiltIn.Concat(overflow).ToArray();
+        head.Add(new DonutItem("➕", "بیشتر", "compress-more", "پریست‌های بیشتر", "compress-more"));
+        return head.ToArray();
+    }
+
     private static DonutItem Preset(string icon, string label, string action, string tip) => new(icon, label, action, tip);
     private static DonutItem Format(string icon, string label, string action, string tip) => new(icon, label, action, tip);
 
@@ -316,7 +434,12 @@ public static class DonutMenuCatalog
         {
             return item.Submenu switch
             {
-                "compress" => true,
+                "compress" or "compress-more" => true,
+                "share" => files.Any(f => File.Exists(f) && FileKinds.FromExtension(Path.GetExtension(f)) is FileKind.Video or FileKind.Image),
+                "subtitle" => ConverterService.IsApplicable(files, "subburn"),
+                "crop" => ConverterService.IsApplicable(files, "crop:916"),
+                "speed" => ConverterService.IsApplicable(files, "speed:2"),
+                "pdfpages" => files.Any(f => File.Exists(f) && DocumentTools.IsPdf(f)),
                 "convert" => files.Any(f => File.Exists(f) && FileKinds.FromExtension(Path.GetExtension(f)) is FileKind.Video or FileKind.Image or FileKind.Audio),
                 "audio" => ConverterService.IsApplicable(files, "mp3"),
                 "resize" => ConverterService.IsApplicable(files, "resize"),

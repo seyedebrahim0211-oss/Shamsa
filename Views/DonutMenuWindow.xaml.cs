@@ -75,8 +75,11 @@ public partial class DonutMenuWindow : Window
     {
         InitializeComponent();
         _converter = converter;
+        JobQueue.Initialize(_converter);
         SourceInitialized += (_, _) => NativeMethods.MakeToolWindowNoActivate(new WindowInteropHelper(this).Handle);
         _springTimer.Tick += SpringTimer_Tick;
+        ProgressRingOverlay.MouseLeftButtonUp += ProgressRing_Click;
+        ProgressRingOverlay.ToolTip = "کلیک برای لغو";
         RebuildFaces();
         ApplyFace();
     }
@@ -106,12 +109,13 @@ public partial class DonutMenuWindow : Window
         if (BorderCache.TryGetValue(key, out var cached)) return cached;
         string hex = key switch
         {
-            "sub:compress" or "compress" or "zipeach" => "#CC34D399",
-            "sub:convert" or "mp4" or "mkv" or "webm" or "mov" or "gif" => "#CC2DD4BF",
+            "sub:compress" or "sub:compress-more" or "compress" or "zipeach" or "sub:share" => "#CC34D399",
+            "sub:convert" or "mp4" or "mkv" or "webm" or "mov" or "gif" or "sub:speed" or "speed" or "join" => "#CC2DD4BF",
             "sub:audio" or "mp3" or "wav" or "m4a" or "flac" or "opus" or "normalize" or "silence" => "#CCFBBF24",
-            "png" or "jpg" or "webp" or "avif" or "ico" or "bmp" or "sub:resize" or "resize" or "gray" or "strip" or "rotate" => "#CC38BDF8",
-            "trim" or "mute" => "#CCF472B6",
-            "pdf" or "pdfmerge" or "pdfimages" => "#CCF87171",
+            "png" or "jpg" or "webp" or "avif" or "ico" or "bmp" or "sub:resize" or "resize" or "gray" or "strip" or "rotate"
+                or "sub:crop" or "crop" or "watermark" => "#CC38BDF8",
+            "trim" or "mute" or "sub:subtitle" or "subburn" or "subsoft" => "#CCF472B6",
+            "pdf" or "pdfmerge" or "pdfimages" or "ocr" or "sub:pdfpages" or "pdfsplit" or "pdfrotate" or "pdfextract" or "pdflock" or "pdfunlock" => "#CCF87171",
             _ => "#CCE5B85B"
         };
         return BorderCache[key] = Frozen(hex);
@@ -404,6 +408,53 @@ public partial class DonutMenuWindow : Window
         foreach (var other in _slices)
             if (!ReferenceEquals(other, slice)) AnimateSliceScale(other, 0.94);
         CenterHint.Text = slice.Item.Tooltip;
+        _ = ShowEstimateAsync(slice);
+    }
+
+    // ------------------------------------------------------------------ size estimate on hover
+
+    private string[]? _dragFiles;
+    private readonly Dictionary<string, string> _estimateCache = new();
+
+    /// <summary>While a compress option is under the pointer, the centre shows the expected output size.</summary>
+    private async Task ShowEstimateAsync(SliceVisual slice)
+    {
+        var (verb, _) = ConverterService.ParseAction(slice.Item.Action);
+        var files = _currentFiles ?? _dragFiles;
+        if (verb != "compress" || slice.Item.IsSubmenu || files == null || files.Length == 0) return;
+        string key = slice.Item.Action + "|" + string.Join("|", files);
+        if (!_estimateCache.TryGetValue(key, out var text))
+        {
+            string action = slice.Item.Action;
+            text = await Task.Run(() => EstimateText(files, action));
+            _estimateCache[key] = text;
+        }
+        // still the same slice under the pointer?
+        if (text.Length > 0 && _slices.Contains(slice) && ReferenceEquals(slice.Border.Background, SliceHoverBg))
+            CenterHint.Text = slice.Item.Tooltip + "\n" + text;
+    }
+
+    private static string EstimateText(string[] files, string action)
+    {
+        try
+        {
+            var (_, preset) = ConverterService.ParseAction(action);
+            var opts = ConverterService.ApplyPreset(SettingsService.Current.Compression, preset);
+            long orig = 0, est = 0;
+            int counted = 0;
+            foreach (var f in ConverterService.ExpandInputs(files, action).Take(40))
+            {
+                var meta = MediaProbeService.GetMediaMeta(f);
+                var e = ConverterService.EstimateCompressedOutput(f, meta, opts);
+                if (e.OrigBytes <= 0) continue;
+                orig += e.OrigBytes;
+                est += Math.Min(e.EstimatedBytes, e.OrigBytes);
+                counted++;
+            }
+            if (counted == 0 || orig <= 0) return string.Empty;
+            return $"≈ {FileKinds.Ltr(FileKinds.FormatSize(est))} (از {FileKinds.Ltr(FileKinds.FormatSize(orig))})";
+        }
+        catch { return string.Empty; }
     }
 
     private void Slice_MouseEnter(object sender, MouseEventArgs e)
@@ -421,7 +472,8 @@ public partial class DonutMenuWindow : Window
     private void Slice_DragEnter(object sender, DragEventArgs e)
     {
         if (IsShowingProgress || VisualOf(sender) is not { } slice) return;
-        bool ok = GetFiles(e) != null;
+        _dragFiles = GetFiles(e);
+        bool ok = _dragFiles != null;
         if (ok)
         {
             HighlightSlice(slice);
@@ -638,51 +690,65 @@ public partial class DonutMenuWindow : Window
                 Notifier.Show(copied ? $"مسیر {files.Length} مورد در کلیپ‌بورد کپی شد." : "کلیپ‌بورد در دسترس نبود.");
                 return;
 
-            case "trim":
-                HideMenu();
-                if (!FfmpegSetupWindow.EnsureAvailable("برای برش ویدیو و صدا موتور FFmpeg لازم است.")) return;
-                var file = files.FirstOrDefault(File.Exists);
-                if (file != null) MediaTrimWindow.Open(file);
-                return;
         }
 
-        if (ConverterService.ActionNeedsFfmpeg(files, action) && !FfmpegManager.IsAvailable())
+        string label = ConverterService.ActionLabel(action);
+        int ahead = JobQueue.PendingCount;
+        if (MediaActions.NeedsPrompt(action, files))
         {
+            // dialogs cannot sit under a topmost, non-activating ring: close it first
             HideMenu();
-            if (!FfmpegSetupWindow.EnsureAvailable($"برای «{ConverterService.ActionLabel(action)}» موتور FFmpeg لازم است.")) return;
-            // Installed from the prompt: run in the background and report with a notification.
-            BusyChanged?.Invoke(true);
-            try
-            {
-                var bg = await _converter.ConvertFilesAsync(files, action);
-                Notifier.Show(bg.Message, bg.Outputs.FirstOrDefault());
-            }
-            finally { BusyChanged?.Invoke(false); }
+            var queued = MediaActions.Start(action, files);
+            if (queued != null && ahead > 0) Notifier.Show($"«{label}» به صف اضافه شد ({ToFa(ahead)} کار جلوتر است).");
             return;
         }
 
-        EnterProgressMode(ConverterService.ActionLabel(action));
+        var job = MediaActions.Start(action, files);
+        if (job == null) { HideMenu(); return; }
+        if (ahead > 0)
+        {
+            HideMenu();
+            Notifier.Show($"«{label}» به صف اضافه شد ({ToFa(ahead)} کار جلوتر است). صف کارها در منوی سینی است.");
+            return;
+        }
+
+        // The ring follows this job; clicking it cancels. The job keeps running in the queue either way.
+        EnterProgressMode(label);
         BusyChanged?.Invoke(true);
+        _ringJob = job;
+        string shortLabel = ShortLabel(action);
+        void OnJobChanged(MediaJob j) => Dispatcher.BeginInvoke(() =>
+        {
+            if (!ReferenceEquals(_ringJob, j) || j.IsFinished) return;
+            UpdateProgressArc(j.Progress);
+            ProgressPercentText.Text = $"{(int)Math.Round(j.Progress * 100)}٪";
+            ProgressLabelText.Text = j.FileCount > 1 ? $"{ToFa(Math.Min(j.FileIndex + 1, j.FileCount))} از {ToFa(j.FileCount)}" : shortLabel;
+        });
+        job.Changed += OnJobChanged;
         try
         {
-            string shortLabel = ShortLabel(action);
-            var progress = new Progress<ConversionProgress>(p =>
-            {
-                UpdateProgressArc(p.Overall);
-                ProgressPercentText.Text = $"{(int)Math.Round(p.Overall * 100)}٪";
-                ProgressLabelText.Text = p.FileCount > 1 ? $"{ToFa(p.FileIndex + 1)} از {ToFa(p.FileCount)}" : shortLabel;
-            });
-
-            var result = await _converter.ConvertFilesAsync(files, action, progress);
-            Notifier.Show(result.Message, result.Outputs.FirstOrDefault());
-
+            var result = await job.Completion;
             await FinishProgressRingAsync(result.Success);
         }
         finally
         {
+            job.Changed -= OnJobChanged;
+            _ringJob = null;
             BusyChanged?.Invoke(false);
             IsShowingProgress = false;
             HideMenu();
+        }
+    }
+
+    private MediaJob? _ringJob;
+
+    private void ProgressRing_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (_ringJob is { IsFinished: false } job)
+        {
+            e.Handled = true;
+            ProgressLabelText.Text = "در حال لغو…";
+            job.Cancel();
         }
     }
 
@@ -761,6 +827,8 @@ public partial class DonutMenuWindow : Window
         IsDemoMode = false;
         IsShortcutMode = false;
         _currentFiles = null;
+        _dragFiles = null;
+        if (_estimateCache.Count > 64) _estimateCache.Clear();
         _submenus.Clear();
         _showTools = false;
         RootScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);

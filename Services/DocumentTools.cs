@@ -1,4 +1,4 @@
-using System.IO.Compression;
+﻿using System.IO.Compression;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -274,6 +274,181 @@ public static class DocumentTools
             AppLog.Warn("PDF merge failed: " + ex);
             return new DocumentResult(false, ex.Message);
         }
+    }
+
+    // ------------------------------------------------------------------ page tools: split / rotate / select / password
+
+    /// <summary>Each page as its own PDF (name-01.pdf …) in a "name_split" folder.</summary>
+    public static DocumentResult SplitPdf(string input, string outputDir, CancellationToken ct = default)
+    {
+        try
+        {
+            using var src = PdfReader.Open(input, PdfDocumentOpenMode.Import);
+            if (src.PageCount == 0) return new DocumentResult(false, "PDF صفحه‌ای ندارد");
+            Directory.CreateDirectory(outputDir);
+            string baseName = Path.GetFileNameWithoutExtension(input);
+            int digits = Math.Max(2, src.PageCount.ToString().Length);
+            for (int i = 0; i < src.PageCount; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                using var one = new PdfDocument();
+                one.AddPage(src.Pages[i]);
+                one.Options.CompressContentStreams = true;
+                one.Save(Path.Combine(outputDir, $"{baseName}-{(i + 1).ToString().PadLeft(digits, '0')}.pdf"));
+            }
+            return new DocumentResult(true, string.Empty, outputDir);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (PdfReaderException) { return new DocumentResult(false, "PDF رمزدار یا خراب است؛ اول رمزش را بردارید"); }
+        catch (Exception ex) { AppLog.Warn("PDF split failed: " + ex.Message); return new DocumentResult(false, ex.Message); }
+    }
+
+    /// <summary>Rotates every page clockwise by <paramref name="degrees"/> (multiple of 90).</summary>
+    public static DocumentResult RotatePdf(string input, string output, int degrees, CancellationToken ct = default)
+    {
+        try
+        {
+            using var doc = PdfReader.Open(input, PdfDocumentOpenMode.Modify);
+            foreach (var page in doc.Pages)
+            {
+                ct.ThrowIfCancellationRequested();
+                page.Rotate = ((page.Rotate + degrees) % 360 + 360) % 360;
+            }
+            doc.Save(output);
+            return new DocumentResult(true, string.Empty, output);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (PdfReaderException) { return new DocumentResult(false, "PDF رمزدار یا خراب است؛ اول رمزش را بردارید"); }
+        catch (Exception ex) { AppLog.Warn("PDF rotate failed: " + ex.Message); return new DocumentResult(false, ex.Message); }
+    }
+
+    /// <summary>
+    /// Page list from text such as "3, 1-2, 9-7": numbers and ranges (backwards ranges reverse the order),
+    /// Persian/Arabic digits and separators (، ؛ space) accepted. Pages outside 1..count are an error.
+    /// </summary>
+    public static List<int> ParsePageSpec(string spec, int pageCount)
+    {
+        var pages = new List<int>();
+        string normalized = new string((spec ?? string.Empty).Select(c => c switch
+        {
+            >= '۰' and <= '۹' => (char)('0' + (c - '۰')),
+            >= '٠' and <= '٩' => (char)('0' + (c - '٠')),
+            '،' or '؛' or ';' or ' ' => ',',
+            '–' or '—' or '_' => '-',
+            _ => c
+        }).ToArray());
+        foreach (var part in normalized.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var bounds = part.Split('-', StringSplitOptions.TrimEntries);
+            if (bounds.Length == 1 && int.TryParse(bounds[0], out int single)) { Check(single); pages.Add(single); continue; }
+            if (bounds.Length == 2)
+            {
+                int a = bounds[0].Length == 0 ? 1 : int.TryParse(bounds[0], out int x) ? x : throw new FormatException(part);
+                int b = bounds[1].Length == 0 ? pageCount : int.TryParse(bounds[1], out int y) ? y : throw new FormatException(part);
+                Check(a); Check(b);
+                int step = a <= b ? 1 : -1;
+                for (int p = a; p != b + step; p += step) pages.Add(p);
+                continue;
+            }
+            throw new FormatException(part);
+        }
+        if (pages.Count == 0) throw new FormatException("empty");
+        return pages;
+
+        void Check(int p)
+        {
+            if (p < 1 || p > pageCount) throw new ArgumentOutOfRangeException(nameof(spec), $"صفحهٔ {p} وجود ندارد (این PDF {pageCount} صفحه دارد).");
+        }
+    }
+
+    /// <summary>New PDF with the listed pages in the listed order (extract, reorder, drop or repeat pages).</summary>
+    public static DocumentResult ExtractPages(string input, string output, string spec, CancellationToken ct = default)
+    {
+        try
+        {
+            using var src = PdfReader.Open(input, PdfDocumentOpenMode.Import);
+            List<int> pages;
+            try { pages = ParsePageSpec(spec, src.PageCount); }
+            catch (ArgumentOutOfRangeException ex) { return new DocumentResult(false, ex.Message.Split(" (Parameter")[0]); }
+            catch (FormatException) { return new DocumentResult(false, "شمارهٔ صفحه‌ها را مثل «1-3, 5, 9-7» بنویسید."); }
+            using var result = new PdfDocument();
+            foreach (int p in pages)
+            {
+                ct.ThrowIfCancellationRequested();
+                result.AddPage(src.Pages[p - 1]);
+            }
+            result.Options.CompressContentStreams = true;
+            result.Save(output);
+            return new DocumentResult(true, string.Empty, output);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (PdfReaderException) { return new DocumentResult(false, "PDF رمزدار یا خراب است؛ اول رمزش را بردارید"); }
+        catch (Exception ex) { AppLog.Warn("PDF page selection failed: " + ex.Message); return new DocumentResult(false, ex.Message); }
+    }
+
+    public const string NonAsciiPasswordMessage = "رمز PDF را با حروف و اعداد انگلیسی بنویسید (رمزگذاری AES-256 حروف فارسی را نمی‌پذیرد).";
+
+    /// <summary>Persian/Arabic digits become ASCII digits, so "۱۲۳۴" typed on a Persian keyboard means 1234 everywhere.</summary>
+    public static string NormalizePassword(string? password) => new((password ?? string.Empty).Select(c => c switch
+    {
+        >= '۰' and <= '۹' => (char)('0' + (c - '۰')),
+        >= '٠' and <= '٩' => (char)('0' + (c - '٠')),
+        _ => c
+    }).ToArray());
+
+    public static bool IsAsciiPassword(string password) => password.All(c => c is >= ' ' and <= '~');
+
+    /// <summary>Encrypts with AES-256; the password is needed to open the file (printing and copying stay allowed).</summary>
+    public static DocumentResult ProtectPdf(string input, string output, string password, CancellationToken ct = default)
+    {
+        password = NormalizePassword(password);
+        if (string.IsNullOrEmpty(password)) return new DocumentResult(false, "رمز خالی است");
+        if (!IsAsciiPassword(password)) return new DocumentResult(false, NonAsciiPasswordMessage);
+        try
+        {
+            using var doc = PdfReader.Open(input, PdfDocumentOpenMode.Modify);
+            ct.ThrowIfCancellationRequested();
+            doc.SecuritySettings.UserPassword = password;
+            doc.SecuritySettings.OwnerPassword = password;
+            doc.SecurityHandler.SetEncryptionToV5();
+            doc.Save(output);
+            return new DocumentResult(true, string.Empty, output);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (PdfReaderException) { return new DocumentResult(false, "این PDF از قبل رمز دارد یا خراب است"); }
+        catch (Exception ex) { AppLog.Warn("PDF protect failed: " + ex.Message); return new DocumentResult(false, ex.Message); }
+    }
+
+    /// <summary>Opens a password-protected PDF with its password and saves an unencrypted copy.</summary>
+    public static DocumentResult UnlockPdf(string input, string output, string password, CancellationToken ct = default)
+    {
+        try
+        {
+            password = NormalizePassword(password);
+            using var doc = PdfReader.Open(input, password, PdfDocumentOpenMode.Modify);
+            ct.ThrowIfCancellationRequested();
+            doc.SecurityHandler.SetEncryptionToNoneAndResetPasswords();
+            doc.Save(output);
+            return new DocumentResult(true, string.Empty, output);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (PdfReaderException) { return new DocumentResult(false, "رمز اشتباه است یا PDF خراب است"); }
+        catch (Exception ex) { AppLog.Warn("PDF unlock failed: " + ex.Message); return new DocumentResult(false, ex.Message.Contains("password", StringComparison.OrdinalIgnoreCase) ? "رمز اشتباه است" : ex.Message); }
+    }
+
+    /// <summary>Renders one PDF page to an image stream (PNG) at the given dpi with Windows' PDF renderer.</summary>
+    internal static async Task<Windows.Storage.Streams.InMemoryRandomAccessStream> RenderPdfPageAsync(Windows.Data.Pdf.PdfPage page, double dpi)
+    {
+        double scale = dpi / 72.0;
+        var ras = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+        await page.RenderToStreamAsync(ras, new Windows.Data.Pdf.PdfPageRenderOptions
+        {
+            DestinationWidth = (uint)Math.Max(1, Math.Round(page.Size.Width * scale)),
+            DestinationHeight = (uint)Math.Max(1, Math.Round(page.Size.Height * scale)),
+            BackgroundColor = Windows.UI.Color.FromArgb(255, 255, 255, 255)
+        });
+        ras.Seek(0);
+        return ras;
     }
 
     /// <summary>One A4 page per image (orientation follows the image), fitted with a small margin.</summary>

@@ -109,6 +109,50 @@ internal static class ToolUi
         Child = child
     };
 
+    public static TextBox Input(string text = "", double width = double.NaN) => new()
+    {
+        Text = text,
+        Width = width,
+        Padding = new Thickness(8, 6, 8, 6),
+        Background = SurfaceHi,
+        Foreground = Text,
+        CaretBrush = Text,
+        BorderBrush = Border,
+        BorderThickness = new Thickness(1),
+        VerticalContentAlignment = VerticalAlignment.Center
+    };
+
+    public static ComboBox Combo(IEnumerable<string> items, int selected = 0, double width = 220)
+    {
+        var c = new ComboBox { Width = width, Padding = new Thickness(8, 5, 8, 5), HorizontalAlignment = HorizontalAlignment.Left };
+        foreach (var i in items) c.Items.Add(i);
+        c.SelectedIndex = Math.Clamp(selected, -1, c.Items.Count - 1);
+        return c;
+    }
+
+    public static CheckBox Check(string text, bool value) => new()
+    {
+        Content = text,
+        IsChecked = value,
+        Foreground = Text,
+        Margin = new Thickness(0, 4, 0, 4),
+        VerticalContentAlignment = VerticalAlignment.Center
+    };
+
+    /// <summary>Label on the right, control beside it (RTL row).</summary>
+    public static FrameworkElement Row(string label, UIElement control, double labelWidth = 150)
+    {
+        var g = new Grid { Margin = new Thickness(0, 5, 0, 5) };
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(labelWidth) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var l = Label(label, 13, Muted);
+        l.VerticalAlignment = VerticalAlignment.Center;
+        g.Children.Add(l);
+        Grid.SetColumn(control, 1);
+        g.Children.Add(control);
+        return g;
+    }
+
     public static ProgressBar Progress() => new()
     {
         Height = 8,

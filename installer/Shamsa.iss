@@ -1,5 +1,5 @@
 ﻿#ifndef MyAppVersion
-#define MyAppVersion "3.11.0"
+#define MyAppVersion "3.12.0"
 #endif
 #define AppName "Negarkhaneh"
 
@@ -17,7 +17,12 @@ DefaultDirName={autopf}\Shamsa
 DefaultGroupName=نگارخانه
 UninstallDisplayIcon={app}\Shamsa.exe
 OutputDir=..\dist
+#ifdef UpdatePackage
+; In-app update package: same app, without the FFmpeg folder already installed (much smaller download).
+OutputBaseFilename=Shamsa-Update-v{#MyAppVersion}-win-x64
+#else
 OutputBaseFilename=Shamsa-Setup-v{#MyAppVersion}-win-x64
+#endif
 SetupIconFile=..\Assets\Shamsa.ico
 Compression=lzma2
 SolidCompression=yes
@@ -46,7 +51,11 @@ Type: files; Name: "{autoprograms}\شمسا.lnk"
 Type: files; Name: "{autodesktop}\شمسا.lnk"
 
 [Files]
+#ifdef UpdatePackage
+Source: "..\publish\*"; DestDir: "{app}"; Excludes: "ffmpeg\*"; Flags: ignoreversion recursesubdirs createallsubdirs
+#else
 Source: "..\publish\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+#endif
 
 [Icons]
 Name: "{autoprograms}\نگارخانه"; Filename: "{app}\Shamsa.exe"; WorkingDir: "{app}"
@@ -63,3 +72,7 @@ Root: HKCU; Subkey: "Software\Classes\.shamsalock"; Flags: uninsdeletekey dontcr
 Filename: "{app}\Shamsa.exe"; Description: "اجرای نگارخانه"; Flags: nowait postinstall skipifsilent
 ; Silent in-app update: relaunch automatically so the user does not have to restart the app.
 Filename: "{app}\Shamsa.exe"; Parameters: "--updated --tray"; Flags: nowait; Check: WizardSilent
+
+[UninstallRun]
+; Removes the per-user "Negarkhaneh" menu on video, audio, image and PDF files in Explorer.
+Filename: "{app}\Shamsa.exe"; Parameters: "--unregister-shell"; Flags: runhidden waituntilterminated; RunOnceId: "NegarUnregisterShell"

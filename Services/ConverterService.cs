@@ -10,7 +10,8 @@ public record ConversionResult(
     bool Success,
     string Message,
     IReadOnlyList<string> Outputs,
-    IReadOnlyDictionary<string, string>? OutputByInput = null);
+    IReadOnlyDictionary<string, string>? OutputByInput = null,
+    IReadOnlyList<string>? Failed = null);
 
 public record ConversionProgress(int FileIndex, int FileCount, string FileName, double Fraction)
 {
@@ -69,7 +70,19 @@ public sealed class ConverterService
         ["silence"] = "حذف سکوت ابتدا و انتها",
         ["pdfmerge"] = "ادغام PDFها",
         ["pdfimages"] = "صفحات PDF به عکس",
-        ["trim"] = "برش"
+        ["trim"] = "برش",
+        ["crop"] = "برش کادر",
+        ["speed"] = "تغییر سرعت",
+        ["join"] = "چسباندن ویدیوها",
+        ["watermark"] = "واترمارک",
+        ["subburn"] = "چسباندن زیرنویس روی تصویر",
+        ["subsoft"] = "افزودن زیرنویس (قابل خاموش‌شدن)",
+        ["pdfsplit"] = "جدا کردن صفحات PDF",
+        ["pdfrotate"] = "چرخش صفحات PDF",
+        ["pdfextract"] = "انتخاب و ترتیب صفحات PDF",
+        ["pdflock"] = "رمزگذاری PDF",
+        ["pdfunlock"] = "برداشتن رمز PDF",
+        ["ocr"] = "استخراج متن (OCR)"
     };
 
     /// <summary>Labels for compression/resize presets used by the radial menu.</summary>
@@ -98,8 +111,30 @@ public sealed class ConverterService
         ["opus48"] = "OPUS ۴۸ (کمترین حجم)",
         ["high"] = "کیفیت بالا",
         ["balanced"] = "متعادل",
-        ["print"] = "کیفیت چاپ"
+        ["print"] = "کیفیت چاپ",
+        ["tg"] = "تلگرام",
+        ["wa"] = "واتس‌اپ (زیر ۱۶ مگابایت)",
+        ["igstory"] = "استوری اینستاگرام ۹:۱۶",
+        ["igpost"] = "پست اینستاگرام ۴:۵",
+        ["igsquare"] = "مربع ۱:۱",
+        ["916"] = "۹:۱۶ عمودی",
+        ["45"] = "۴:۵",
+        ["11"] = "۱:۱ مربع",
+        ["169"] = "۱۶:۹ افقی",
+        ["0.5"] = "۰٫۵× (آهسته)",
+        ["1.5"] = "۱٫۵×",
+        ["2"] = "۲× (تند)",
+        ["std"] = "استاندارد",
+        ["big"] = "درشت",
+        ["box"] = "با کادر تیره",
+        ["top"] = "بالای تصویر"
     };
+
+    /// <summary>Aspect-crop presets of the crop verb mapped to <see cref="CompressionSettings.AspectMode"/>.</summary>
+    public static int AspectModeOf(string? preset) => preset switch { "916" => 1, "45" => 2, "11" => 3, "169" => 4, _ => 0 };
+
+    public static double SpeedOf(string? preset) =>
+        double.TryParse(preset, NumberStyles.Float, CultureInfo.InvariantCulture, out var f) ? Math.Clamp(f, 0.5, 2.0) : 2.0;
 
     private static readonly HashSet<string> VideoContainersKept = new(StringComparer.OrdinalIgnoreCase) { ".mp4", ".mov", ".mkv", ".webm", ".m4v" };
     private static readonly HashSet<string> AudioExtensionsKept = new(StringComparer.OrdinalIgnoreCase) { ".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg", ".opus", ".wma", ".aiff" };
@@ -122,7 +157,7 @@ public sealed class ConverterService
     }
 
     /// <summary>True when the action produces one file from all inputs together.</summary>
-    public static bool IsCombiningAction(string verb) => verb is "zip" or "pdfmerge" or "pdf";
+    public static bool IsCombiningAction(string verb) => verb is "zip" or "pdfmerge" or "pdf" or "join";
 
     private static bool IsAnimatedCandidate(string ext) => ext is ".gif";
 
@@ -151,8 +186,12 @@ public sealed class ConverterService
             "rotate" => video || (image && !isGif),
             "gray" or "strip" or "resize" => image && !isGif,
             "normalize" or "silence" => audio,
-            "pdfmerge" or "pdfimages" => ext == ".pdf",
+            "pdfmerge" or "pdfimages" or "pdfsplit" or "pdfrotate" or "pdfextract" or "pdflock" or "pdfunlock" => ext == ".pdf",
             "trim" => video || audio,
+            "crop" or "watermark" => video || (image && !isGif),
+            "speed" => video || audio,
+            "join" or "subburn" or "subsoft" => video,
+            "ocr" => (image && !isGif) || ext == ".pdf",
             _ => false
         };
     }
@@ -180,6 +219,13 @@ public sealed class ConverterService
         if (verb is "zip" or "zipeach" or "shelf" or "copypath") return list.Count > 0;
         if (verb == "pdfmerge") return list.Count(f => File.Exists(f) && DocumentTools.IsPdf(f)) >= 2;
         if (verb == "trim") return list.Count == 1 && File.Exists(list[0]) && IsSupported(list[0], verb);
+        if (verb == "join") return list.Count(f => File.Exists(f) && IsSupported(f, verb)) >= 2;
+        if (verb == "pdfextract") return list.Count(f => File.Exists(f) && DocumentTools.IsPdf(f)) == 1;
+        if (verb is "subburn" or "subsoft")
+        {
+            var videos = list.Where(f => File.Exists(f) && IsSupported(f, verb)).ToList();
+            return videos.Count > 0 && videos.Any(v => SubtitleTools.FindFor(v, list.ToList(), videos.Count) != null);
+        }
         return list.Any(i => File.Exists(i) ? IsSupported(i, action) : Directory.Exists(i) && verb != "pdf");
     }
 
@@ -244,9 +290,36 @@ public sealed class ConverterService
             case "high" or "print": o.QualityPercent = 88; o.DocumentLevel = 0; o.ResolutionMode = Math.Min(o.ResolutionMode, 1); break;
             case "balanced": o.QualityPercent = 75; o.DocumentLevel = 1; break;
             case "max": o.QualityPercent = 45; o.DocumentLevel = 2; o.ResolutionMode = 2; o.ImageFormatMode = o.ImageFormatMode == 3 ? 3 : 1; break;
+            // social networks (video and image)
+            case "tg": o.ResolutionMode = 2; o.QualityPercent = 68; o.TargetVideoSizeMb = 0; o.VideoCodec = 0; o.ImageFormatMode = 2; o.AudioKbps = 128; break;
+            case "wa": o.ResolutionMode = 2; o.QualityPercent = 64; o.TargetVideoSizeMb = 15; o.VideoCodec = 0; o.ImageFormatMode = 2; o.AudioKbps = 96; break;
+            case "igstory": o.AspectMode = 1; o.ResolutionMode = 1; o.QualityPercent = 80; o.TargetVideoSizeMb = 0; o.VideoCodec = 0; o.ImageFormatMode = 2; break;
+            case "igpost": o.AspectMode = 2; o.ResolutionMode = 9; o.QualityPercent = 80; o.TargetVideoSizeMb = 0; o.VideoCodec = 0; o.ImageFormatMode = 2; break;
+            case "igsquare": o.AspectMode = 3; o.ResolutionMode = 10; o.QualityPercent = 80; o.TargetVideoSizeMb = 0; o.VideoCodec = 0; o.ImageFormatMode = 2; break;
+            default:
+                if (preset.StartsWith("u.", StringComparison.Ordinal)
+                    && FindCustomPreset(preset[2..]) is { } custom)
+                    o = custom.Settings.Clone();
+                break;
         }
         return o;
     }
+
+    public static CustomPreset? FindCustomPreset(string id) =>
+        SettingsService.Current.CustomPresets.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Crop filter that cuts the frame to a fixed aspect ratio around the centre (no black bars):
+    /// 1=9:16, 2=4:5, 3=1:1, 4=16:9. Empty for 0.
+    /// </summary>
+    public static string AspectCropFilter(int aspectMode)
+    {
+        var (n, d) = aspectMode switch { 1 => (9, 16), 2 => (4, 5), 3 => (1, 1), 4 => (16, 9), _ => (0, 0) };
+        if (n == 0) return string.Empty;
+        return $"crop='trunc(min(iw,ih*{n}/{d})/2)*2':'trunc(min(ih,iw*{d}/{n})/2)*2'";
+    }
+
+    private static string JoinFilters(params string[] filters) => string.Join(",", filters.Where(f => !string.IsNullOrEmpty(f)));
 
     // ------------------------------------------------------------------ dimensions & estimates
 
@@ -257,6 +330,15 @@ public sealed class ConverterService
 
         double outW = origW;
         double outH = origH;
+
+        var (an, ad) = opts.AspectMode switch { 1 => (9.0, 16.0), 2 => (4.0, 5.0), 3 => (1.0, 1.0), 4 => (16.0, 9.0), _ => (0.0, 0.0) };
+        if (an > 0)
+        {
+            double cw = Math.Min(outW, outH * an / ad);
+            double ch = Math.Min(outH, outW * ad / an);
+            outW = cw;
+            outH = ch;
+        }
 
         switch (opts.ResolutionMode)
         {
@@ -289,6 +371,8 @@ public sealed class ConverterService
         4 => 720,
         7 => 854,
         8 => 512,
+        9 => 1350,
+        10 => 1080,
         _ => 0
     };
 
@@ -431,7 +515,25 @@ public sealed class ConverterService
             case "normalize": return (AudioExtensionsKept.Contains(inExt) ? inExt : ".mp3", "_normalized");
             case "silence": return (AudioExtensionsKept.Contains(inExt) ? inExt : ".mp3", "_trimmed");
             case "pdfimages": return (string.Empty, "_pages");
+            case "pdfsplit": return (string.Empty, "_split");
+            case "pdfrotate": return (".pdf", "_rotated");
+            case "pdfextract": return (".pdf", "_selected");
+            case "pdflock": return (".pdf", "_locked");
+            case "pdfunlock": return (".pdf", "_unlocked");
+            case "ocr": return (".txt", "_text");
             case "jpg" or "png" when kind == FileKind.Video: return ("." + verb, "_frame");
+            case "crop":
+            case "watermark":
+                string suffix = verb == "crop" ? "_crop" : "_wm";
+                return kind == FileKind.Video
+                    ? (VideoContainersKept.Contains(inExt) ? inExt : ".mp4", suffix)
+                    : (KeptImageExt(inExt), suffix);
+            case "speed":
+                return kind == FileKind.Video
+                    ? (VideoContainersKept.Contains(inExt) ? inExt : ".mp4", "_speed")
+                    : (AudioExtensionsKept.Contains(inExt) ? inExt : ".mp3", "_speed");
+            case "subburn": return (inExt is ".mp4" or ".mov" or ".mkv" or ".m4v" ? inExt : ".mp4", "_sub");
+            case "subsoft": return (inExt is ".mp4" or ".mov" or ".mkv" or ".m4v" ? inExt : ".mkv", "_sub");
         }
 
         return ("." + verb, "_converted");
@@ -478,9 +580,49 @@ public sealed class ConverterService
         {
             case "mp4":
             case "mov":
-                args.AddRange(new[] { "-map", "0:v:0", "-map", "0:a?", "-c:v", "libx264", "-preset", "fast", "-crf", "22", "-pix_fmt", "yuv420p",
-                    "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart" });
+                args.AddRange(new[] { "-map", "0:v:0", "-map", "0:a?" });
+                args.AddRange(opts.HardwareEncoder is { } hw && hw.StartsWith("h264", StringComparison.Ordinal)
+                    ? HardwareEncoders.Args(hw, 22, 0)
+                    : new List<string> { "-c:v", "libx264", "-preset", "fast", "-crf", "22", "-pix_fmt", "yuv420p" });
+                args.AddRange(new[] { "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart" });
                 break;
+
+            case "crop":
+            {
+                string crop = AspectCropFilter(AspectModeOf(ParseAction(action).Preset));
+                if (videoInput)
+                {
+                    args.AddRange(new[] { "-map", "0:v:0", "-map", "0:a?", "-vf", crop });
+                    args.AddRange(VideoEncodeArgs(outExt, crf: 19, opts.HardwareEncoder));
+                    args.AddRange(new[] { "-c:a", "copy" });
+                    if (outExt is ".mp4" or ".mov" or ".m4v") args.AddRange(new[] { "-movflags", "+faststart" });
+                }
+                else
+                {
+                    args.AddRange(new[] { "-vf", outExt == ".jpg" && AlphaImageExtensions.Contains(inExt) ? crop + "," + FlattenFilter : crop });
+                    args.AddRange(ImageEncodeArgs(outExt));
+                }
+                break;
+            }
+
+            case "speed":
+            {
+                double f = SpeedOf(ParseAction(action).Preset);
+                string fs = f.ToString("0.###", CultureInfo.InvariantCulture);
+                if (videoInput)
+                {
+                    args.AddRange(new[] { "-map", "0:v:0", "-map", "0:a?", "-filter:v", $"setpts=PTS/{fs}", "-filter:a", $"atempo={fs}" });
+                    args.AddRange(VideoEncodeArgs(outExt, crf: 20, opts.HardwareEncoder));
+                    args.AddRange(outExt == ".webm" ? new[] { "-c:a", "libopus", "-b:a", "128k" } : new[] { "-c:a", "aac", "-b:a", "160k" });
+                    if (outExt is ".mp4" or ".mov" or ".m4v") args.AddRange(new[] { "-movflags", "+faststart" });
+                }
+                else
+                {
+                    args.AddRange(new[] { "-vn", "-filter:a", $"atempo={fs}" });
+                    args.AddRange(AudioEncodeArgs(outExt, 0));
+                }
+                break;
+            }
 
             case "mkv":
                 args.AddRange(new[] { "-map", "0:v:0", "-map", "0:a?", "-map", "0:s?", "-c:v", "libx264", "-preset", "fast", "-crf", "20",
@@ -631,8 +773,164 @@ public sealed class ConverterService
         return args;
     }
 
-    private static IEnumerable<string> VideoEncodeArgs(string outExt, int crf)
+    /// <summary>Settings of one watermark run (logo image and/or text drawn with Vazirmatn).</summary>
+    public sealed record WatermarkSpec(string? LogoPath, string? TextFileName, string? FontFileName, int Position, int Opacity, int SizePercent);
+
+    /// <summary>
+    /// Watermark arguments. Text and font are passed by file name relative to the working directory, so no
+    /// Windows path ever has to be escaped inside the filter graph.
+    /// </summary>
+    public static List<string> BuildWatermarkArguments(string input, string output, WatermarkSpec wm, int frameWidth, bool isVideo, string? hardwareEncoder = null)
     {
+        string outExt = Path.GetExtension(output).ToLowerInvariant();
+        string inExt = Path.GetExtension(input).ToLowerInvariant();
+        int w = frameWidth > 0 ? frameWidth : 1280;
+        int margin = Math.Max(8, (int)Math.Round(w * 0.03));
+        double alpha = Math.Clamp(wm.Opacity, 10, 100) / 100.0;
+        string a = alpha.ToString("0.##", CultureInfo.InvariantCulture);
+        string m = margin.ToString(CultureInfo.InvariantCulture);
+        bool logo = !string.IsNullOrEmpty(wm.LogoPath) && File.Exists(wm.LogoPath);
+
+        var args = new List<string> { "-hide_banner", "-nostdin", "-y", "-i", input };
+        if (logo) args.AddRange(new[] { "-i", wm.LogoPath! });
+
+        string chain = isVideo ? "[0:v]scale=trunc(iw/2)*2:trunc(ih/2)*2" : "[0:v]null";
+        if (!isVideo && outExt == ".jpg" && AlphaImageExtensions.Contains(inExt)) chain = "[0:v]" + FlattenFilter;
+        var graph = new List<string> { chain + "[base]" };
+        string current = "[base]";
+
+        if (logo)
+        {
+            int logoW = Math.Max(16, (int)Math.Round(w * Math.Clamp(wm.SizePercent, 4, 50) / 100.0));
+            var (x, y) = wm.Position switch
+            {
+                0 => (m, m),
+                1 => ($"main_w-overlay_w-{m}", m),
+                2 => (m, $"main_h-overlay_h-{m}"),
+                4 => ("(main_w-overlay_w)/2", "(main_h-overlay_h)/2"),
+                _ => ($"main_w-overlay_w-{m}", $"main_h-overlay_h-{m}")
+            };
+            graph.Add($"[1:v]scale={logoW}:-1,format=rgba,colorchannelmixer=aa={a}[logo]");
+            graph.Add($"{current}[logo]overlay={x}:{y}:format=auto[lg]");
+            current = "[lg]";
+        }
+        if (!string.IsNullOrEmpty(wm.TextFileName) && !string.IsNullOrEmpty(wm.FontFileName))
+        {
+            int fontSize = Math.Max(14, (int)Math.Round(w * Math.Clamp(wm.SizePercent, 4, 50) / 400.0));
+            int pos = logo ? (wm.Position is 0 or 2 ? wm.Position + 1 : wm.Position - 1) : wm.Position; // keep text beside the logo
+            if (logo && wm.Position == 4) pos = 3;
+            var (x, y) = pos switch
+            {
+                0 => (m, m),
+                1 => ($"w-tw-{m}", m),
+                2 => (m, $"h-th-{m}"),
+                4 => ("(w-tw)/2", "(h-th)/2"),
+                _ => ($"w-tw-{m}", $"h-th-{m}")
+            };
+            graph.Add($"{current}drawtext=fontfile={wm.FontFileName}:textfile={wm.TextFileName}:fontsize={fontSize}:fontcolor=white@{a}" +
+                      $":shadowcolor=black@{(alpha * 0.6).ToString("0.##", CultureInfo.InvariantCulture)}:shadowx=2:shadowy=2:x={x}:y={y}[tx]");
+            current = "[tx]";
+        }
+
+        args.AddRange(new[] { "-filter_complex", string.Join(";", graph), "-map", current });
+        if (isVideo)
+        {
+            args.AddRange(new[] { "-map", "0:a?" });
+            args.AddRange(VideoEncodeArgs(outExt, crf: 19, hardwareEncoder));
+            args.AddRange(new[] { "-c:a", "copy" });
+            if (outExt is ".mp4" or ".mov" or ".m4v") args.AddRange(new[] { "-movflags", "+faststart" });
+        }
+        else args.AddRange(ImageEncodeArgs(outExt));
+        args.AddRange(new[] { "-progress", "pipe:1", "-nostats", output });
+        return args;
+    }
+
+    /// <summary>
+    /// Subtitles: burn (drawn into the picture with Vazirmatn, sub file and fonts relative to the working
+    /// directory) or soft (added as a track that players can switch off; no re-encoding).
+    /// </summary>
+    public static List<string> BuildSubtitleArguments(string input, string output, string subtitleFile, bool burn, string forceStyle, string? hardwareEncoder = null)
+    {
+        string outExt = Path.GetExtension(output).ToLowerInvariant();
+        var args = new List<string> { "-hide_banner", "-nostdin", "-y", "-i", input };
+        if (burn)
+        {
+            args.AddRange(new[] { "-map", "0:v:0", "-map", "0:a?",
+                "-vf", $"subtitles={subtitleFile}:fontsdir=fonts:force_style='{forceStyle}',scale=trunc(iw/2)*2:trunc(ih/2)*2" });
+            args.AddRange(VideoEncodeArgs(outExt, crf: 19, hardwareEncoder));
+            args.AddRange(new[] { "-c:a", "aac", "-b:a", "192k" });
+        }
+        else
+        {
+            args.AddRange(new[] { "-i", subtitleFile });
+            if (outExt == ".mkv")
+                args.AddRange(new[] { "-map", "0", "-map", "1:0", "-c", "copy" });
+            else
+                args.AddRange(new[] { "-map", "0:v", "-map", "0:a?", "-map", "1:0", "-c:v", "copy", "-c:a", "copy", "-c:s", "mov_text",
+                    "-metadata:s:s:0", "language=per", "-disposition:s:0", "default" });
+        }
+        if (outExt is ".mp4" or ".mov" or ".m4v") args.AddRange(new[] { "-movflags", "+faststart" });
+        args.AddRange(new[] { "-progress", "pipe:1", "-nostats", output });
+        return args;
+    }
+
+    /// <summary>
+    /// Joins videos in order. Identical streams are concatenated without re-encoding (concat demuxer, list
+    /// file); otherwise every clip is scaled/padded to the first one's frame and re-encoded, with silence
+    /// generated for clips that have no sound.
+    /// </summary>
+    public static List<string> BuildJoinArguments(IReadOnlyList<(string Path, MediaStreams Streams)> clips, string output, string listFile, string? hardwareEncoder = null)
+    {
+        var args = new List<string> { "-hide_banner", "-nostdin", "-y" };
+        var first = clips[0].Streams;
+        bool identical = clips.All(c => c.Streams.VideoCodec == first.VideoCodec && c.Streams.AudioCodec == first.AudioCodec
+                                        && c.Streams.Width == first.Width && c.Streams.Height == first.Height && c.Streams.HasVideo);
+        string outExt = Path.GetExtension(output).ToLowerInvariant();
+        if (identical)
+        {
+            args.AddRange(new[] { "-f", "concat", "-safe", "0", "-i", listFile, "-map", "0", "-c", "copy" });
+            if (outExt is ".mp4" or ".mov" or ".m4v") args.AddRange(new[] { "-movflags", "+faststart" });
+            args.AddRange(new[] { "-progress", "pipe:1", "-nostats", output });
+            return args;
+        }
+
+        int w = Math.Max(2, (first.Width > 0 ? first.Width : 1280) / 2 * 2);
+        int h = Math.Max(2, (first.Height > 0 ? first.Height : 720) / 2 * 2);
+        foreach (var c in clips) args.AddRange(new[] { "-i", c.Path });
+        int silentIndex = clips.Count;
+        foreach (var c in clips.Where(c => c.Streams.AudioCodec == null))
+        {
+            string d = Math.Max(0.1, c.Streams.DurationSeconds).ToString("0.###", CultureInfo.InvariantCulture);
+            args.AddRange(new[] { "-f", "lavfi", "-t", d, "-i", "anullsrc=r=48000:cl=stereo" });
+        }
+
+        var graph = new List<string>();
+        var concatInputs = new System.Text.StringBuilder();
+        int nextSilent = silentIndex;
+        for (int i = 0; i < clips.Count; i++)
+        {
+            graph.Add($"[{i}:v]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p[v{i}]");
+            string audioSrc = clips[i].Streams.AudioCodec != null ? $"[{i}:a]" : $"[{nextSilent++}:a]";
+            graph.Add($"{audioSrc}aresample=48000,aformat=channel_layouts=stereo[a{i}]");
+            concatInputs.Append($"[v{i}][a{i}]");
+        }
+        graph.Add($"{concatInputs}concat=n={clips.Count}:v=1:a=1[v][a]");
+        args.AddRange(new[] { "-filter_complex", string.Join(";", graph), "-map", "[v]", "-map", "[a]" });
+        args.AddRange(VideoEncodeArgs(outExt, crf: 20, hardwareEncoder));
+        args.AddRange(outExt == ".webm" ? new[] { "-c:a", "libopus", "-b:a", "128k" } : new[] { "-c:a", "aac", "-b:a", "160k" });
+        if (outExt is ".mp4" or ".mov" or ".m4v") args.AddRange(new[] { "-movflags", "+faststart" });
+        args.AddRange(new[] { "-progress", "pipe:1", "-nostats", output });
+        return args;
+    }
+
+    /// <summary>Concat-demuxer list ('…' quoted, single quotes escaped as '\'').</summary>
+    public static string BuildConcatList(IEnumerable<string> files) =>
+        string.Join("\n", files.Select(f => "file '" + f.Replace("'", "'\\''") + "'")) + "\n";
+
+    private static IEnumerable<string> VideoEncodeArgs(string outExt, int crf, string? hardwareEncoder = null)
+    {
+        if (hardwareEncoder != null && outExt != ".webm" && hardwareEncoder.StartsWith("h264", StringComparison.Ordinal))
+            return HardwareEncoders.Args(hardwareEncoder, crf, 0);
         if (outExt == ".webm")
             return new[] { "-c:v", "libvpx-vp9", "-crf", (crf + 13).ToString(CultureInfo.InvariantCulture), "-b:v", "0", "-row-mt", "1", "-deadline", "good", "-cpu-used", "4" };
         return new[] { "-c:v", "libx264", "-preset", "medium", "-crf", crf.ToString(CultureInfo.InvariantCulture), "-pix_fmt", "yuv420p" };
@@ -669,34 +967,45 @@ public sealed class ConverterService
     {
         if (kind == FileKind.Video)
         {
-            string scaleExpr = BuildScaleFilter(opts.ResolutionMode, isVideo: true);
+            string scaleExpr = JoinFilters(AspectCropFilter(opts.AspectMode), BuildScaleFilter(opts.ResolutionMode, isVideo: true));
             int audioKbps = opts.EffectiveAudioKbps;
             bool hevc = opts.VideoCodec == 1;
             double duration = meta.DurationSeconds > 0 ? meta.DurationSeconds : streams?.DurationSeconds ?? 0;
+            string? hw = opts.HardwareEncoder;
+            if (hw != null && hw.StartsWith("hevc", StringComparison.Ordinal) != hevc) hw = null; // wrong codec family: use the CPU
 
             args.AddRange(new[] { "-map", "0:v:0", "-map", "0:a?" });
-            args.AddRange(hevc
-                ? new[] { "-c:v", "libx265", "-preset", "medium", "-tag:v", "hvc1", "-pix_fmt", "yuv420p", "-x265-params", "log-level=error" }
-                : new[] { "-c:v", "libx264", "-preset", "medium", "-pix_fmt", "yuv420p" });
 
+            long videoKbps = 0;
             if (opts.TargetVideoSizeMb > 0 && duration > 1.0)
             {
                 long targetBits = (long)(opts.TargetVideoSizeMb * 1024.0 * 1024.0 * 8.0 * 0.93);
                 long totalKbps = (long)(targetBits / duration / 1000.0);
                 int adjAudio = totalKbps < 320 ? 64 : audioKbps;
-                long videoKbps = Math.Clamp(totalKbps - adjAudio, 80, 12000);
+                videoKbps = Math.Clamp(totalKbps - adjAudio, 80, 12000);
                 audioKbps = adjAudio;
-                args.AddRange(new[]
-                {
-                    "-b:v", $"{videoKbps}k",
-                    "-maxrate", $"{(long)(videoKbps * 1.35)}k",
-                    "-bufsize", $"{videoKbps * 2}k"
-                });
+            }
+            int crf = hevc ? Math.Clamp(opts.EffectiveVideoCrf + 4, 20, 40) : opts.EffectiveVideoCrf;
+
+            if (hw != null)
+            {
+                // GPU: much faster; a little less efficient per bit, so the bitrate cap gets a small margin.
+                args.AddRange(HardwareEncoders.Args(hw, crf, videoKbps > 0 ? (long)(videoKbps * 0.95) : 0));
             }
             else
             {
-                int crf = hevc ? Math.Clamp(opts.EffectiveVideoCrf + 4, 20, 40) : opts.EffectiveVideoCrf;
-                args.AddRange(new[] { "-crf", crf.ToString(CultureInfo.InvariantCulture) });
+                args.AddRange(hevc
+                    ? new[] { "-c:v", "libx265", "-preset", "medium", "-tag:v", "hvc1", "-pix_fmt", "yuv420p", "-x265-params", "log-level=error" }
+                    : new[] { "-c:v", "libx264", "-preset", "medium", "-pix_fmt", "yuv420p" });
+                if (videoKbps > 0)
+                    args.AddRange(new[]
+                    {
+                        "-b:v", $"{videoKbps}k",
+                        "-maxrate", $"{(long)(videoKbps * 1.35)}k",
+                        "-bufsize", $"{videoKbps * 2}k"
+                    });
+                else
+                    args.AddRange(new[] { "-crf", crf.ToString(CultureInfo.InvariantCulture) });
             }
 
             args.AddRange(new[]
@@ -718,7 +1027,7 @@ public sealed class ConverterService
         // Image compression
         string inExt = Path.GetExtension(input).ToLowerInvariant();
         string outExt = Path.GetExtension(output).ToLowerInvariant();
-        string? imgScale = BuildScaleFilter(opts.ResolutionMode, isVideo: false);
+        string? imgScale = JoinFilters(AspectCropFilter(opts.AspectMode), BuildScaleFilter(opts.ResolutionMode, isVideo: false));
         if (outExt == ".jpg" && AlphaImageExtensions.Contains(inExt))
             imgScale = string.IsNullOrEmpty(imgScale) ? FlattenFilter : imgScale + "," + FlattenFilter;
         if (!string.IsNullOrEmpty(imgScale))
@@ -760,12 +1069,14 @@ public sealed class ConverterService
 
     // ------------------------------------------------------------------ running
 
+    /// <param name="secret">Password for pdflock / pdfunlock; kept out of the action string so it never reaches the log.</param>
     public async Task<ConversionResult> ConvertFilesAsync(
         IEnumerable<string> items,
         string action,
         IProgress<ConversionProgress>? progress = null,
         CancellationToken ct = default,
-        CompressionSettings? compressionOverride = null)
+        CompressionSettings? compressionOverride = null,
+        string? secret = null)
     {
         var (verb, preset) = ParseAction(action);
         var compOpts = ApplyPreset(compressionOverride ?? SettingsService.Current.Compression, preset);
@@ -789,103 +1100,146 @@ public sealed class ConverterService
             if (verb == "pdf")
                 return await RunSingleOutputAsync(files, progress, ct, files.Count == 1 ? Path.GetFileNameWithoutExtension(files[0]) : "Images", ".pdf",
                     (o, c) => DocumentTools.ImagesToPdf(files, o, c), $"PDF از {files.Count} تصویر ساخته شد");
+            if (verb is "pdflock" or "pdfunlock" && string.IsNullOrEmpty(secret))
+                return new ConversionResult(false, "رمز وارد نشده است.", Array.Empty<string>());
+            if (verb == "pdfextract" && string.IsNullOrWhiteSpace(secret))
+                return new ConversionResult(false, "شمارهٔ صفحه‌ها وارد نشده است.", Array.Empty<string>());
 
             bool needsFfmpeg = files.Any(f => NeedsFfmpeg(verb, f));
             string? ffmpegPath = FfmpegManager.GetFfmpegPath();
             if (needsFfmpeg && ffmpegPath == null)
                 return new ConversionResult(false, "FFmpeg یافت نشد! از داشبورد ← تنظیمات، دکمه «نصب خودکار FFmpeg» را بزنید.", Array.Empty<string>());
 
-            var outputs = new List<string>();
+            if (needsFfmpeg && SettingsService.Current.HardwareEncoding && files.Any(FileKinds.IsVideo)
+                && verb is "compress" or "mp4" or "mov" or "crop" or "speed" or "watermark" or "subburn" or "join")
+            {
+                try { compOpts.HardwareEncoder = await HardwareEncoders.ChooseAsync(ffmpegPath!, hevc: verb == "compress" && compOpts.VideoCodec == 1, ct); }
+                catch (Exception ex) when (ex is not OperationCanceledException) { AppLog.Warn("GPU probe failed: " + ex.Message); }
+            }
+
+            if (verb == "join")
+                return await RunJoinAsync(files, ffmpegPath!, compOpts, progress, ct);
+
+            var context = new JobContext(inputList, files.Count(FileKinds.IsVideo), secret);
+            var outputs = new List<(int Index, string Path)>();
             var outputMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var errors = new List<string>();
+            var failed = new List<string>();
             int alreadySmall = 0;
             long origTotal = 0;
             long outTotal = 0;
+            int completed = 0;
+            var stateLock = new object();
 
-            for (int i = 0; i < files.Count; i++)
+            // Images are quick and single-threaded in FFmpeg: run a few side by side. Video already uses every core.
+            bool parallel = files.Count > 2 && verb is not ("ocr" or "pdfsplit") && files.All(f => FileKinds.FromExtension(Path.GetExtension(f)) == FileKind.Image);
+            int degree = parallel ? Math.Clamp(Environment.ProcessorCount / 2, 2, 4) : 1;
+            using var gate = new SemaphoreSlim(degree, degree);
+
+            async Task RunOne(int index)
             {
-                ct.ThrowIfCancellationRequested();
-                string file = files[i];
-                int index = i;
-                void Report(double f) => progress?.Report(new ConversionProgress(index, files.Count, Path.GetFileName(file), f));
-                Report(0);
-
-                string output = verb == "pdfimages"
-                    ? GetUniquePath(Path.Combine(Path.GetDirectoryName(file)!, Path.GetFileNameWithoutExtension(file) + "_pages"))
-                    : GetOutputPath(file, action, compOpts);
-
-                bool ok;
-                string error;
+                await gate.WaitAsync(ct);
                 try
                 {
-                    (ok, error) = await ProcessOneAsync(verb, action, file, output, compOpts, ffmpegPath, Report, ct);
-                }
-                catch (OperationCanceledException)
-                {
-                    TryDelete(output);
-                    throw;
-                }
+                    ct.ThrowIfCancellationRequested();
+                    string file = files[index];
+                    void Report(double f)
+                    {
+                        if (degree > 1) return; // parallel runs report per finished file
+                        progress?.Report(new ConversionProgress(index, files.Count, Path.GetFileName(file), f));
+                    }
+                    Report(0);
 
-                bool produced = ok && (verb == "pdfimages" ? Directory.Exists(output) : File.Exists(output) && new FileInfo(output).Length > 0);
-                if (produced && verb == "compress" && File.Exists(output) && new FileInfo(output).Length >= new FileInfo(file).Length)
-                {
-                    // Already optimal: never hand back a "compressed" file that is bigger than the original.
-                    TryDelete(output);
-                    alreadySmall++;
-                    Report(1);
-                    continue;
-                }
+                    string output;
+                    lock (stateLock)
+                    {
+                        output = verb is "pdfimages" or "pdfsplit"
+                            ? GetUniquePath(Path.Combine(Path.GetDirectoryName(file)!, Path.GetFileNameWithoutExtension(file) + (verb == "pdfsplit" ? "_split" : "_pages")))
+                            : GetOutputPath(file, action, compOpts);
+                        // reserve the name so a parallel run never picks the same one
+                        if (degree > 1) { try { File.WriteAllBytes(output, Array.Empty<byte>()); } catch { } }
+                    }
 
-                if (produced)
-                {
-                    outputs.Add(output);
-                    outputMap[file] = output;
+                    bool ok;
+                    string error;
                     try
                     {
-                        if (File.Exists(output))
-                        {
-                            origTotal += new FileInfo(file).Length;
-                            outTotal += new FileInfo(output).Length;
-                        }
+                        (ok, error) = await ProcessOneAsync(verb, action, file, output, compOpts, ffmpegPath, Report, context, ct);
                     }
-                    catch { }
-
-                    // Frames and page images are extras taken from a file, never a replacement for it.
-                    bool derivative = verb == "pdfimages" || (FileKinds.IsVideo(file) && verb is "jpg" or "png");
-                    if (MoveOriginalsToRecycleBin && !derivative)
+                    catch (OperationCanceledException)
                     {
-                        try
+                        TryDelete(output);
+                        throw;
+                    }
+
+                    bool isDir = verb is "pdfimages" or "pdfsplit";
+                    bool produced = ok && (isDir ? Directory.Exists(output) : File.Exists(output) && new FileInfo(output).Length > 0);
+                    if (produced && verb == "compress" && File.Exists(output) && new FileInfo(output).Length >= new FileInfo(file).Length)
+                    {
+                        // Already optimal: never hand back a "compressed" file that is bigger than the original.
+                        TryDelete(output);
+                        lock (stateLock) alreadySmall++;
+                    }
+                    else if (produced)
+                    {
+                        lock (stateLock)
                         {
-                            FileSystem.DeleteFile(file, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
+                            outputs.Add((index, output));
+                            outputMap[file] = output;
+                            try
+                            {
+                                if (File.Exists(output))
+                                {
+                                    origTotal += new FileInfo(file).Length;
+                                    outTotal += new FileInfo(output).Length;
+                                }
+                            }
+                            catch { }
                         }
-                        catch (Exception ex)
+
+                        // Frames, page images, extracted text and new copies are extras, never a replacement for the file.
+                        bool derivative = verb is "pdfimages" or "pdfsplit" or "pdfextract" or "pdflock" or "ocr"
+                                          || (FileKinds.IsVideo(file) && verb is "jpg" or "png");
+                        if (MoveOriginalsToRecycleBin && !derivative)
                         {
-                            AppLog.Warn($"Could not recycle {file}: {ex.Message}");
+                            try { FileSystem.DeleteFile(file, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin); }
+                            catch (Exception ex) { AppLog.Warn($"Could not recycle {file}: {ex.Message}"); }
                         }
                     }
-                }
-                else
-                {
-                    if (verb == "pdfimages") { try { if (Directory.Exists(output)) Directory.Delete(output, true); } catch { } }
-                    else TryDelete(output);
-                    errors.Add($"{Path.GetFileName(file)}: {error}");
-                    AppLog.Warn($"Action {action} failed for {file}: {error}");
-                }
+                    else
+                    {
+                        if (isDir) { try { if (Directory.Exists(output)) Directory.Delete(output, true); } catch { } }
+                        else TryDelete(output);
+                        lock (stateLock)
+                        {
+                            errors.Add($"{Path.GetFileName(file)}: {error}");
+                            failed.Add(file);
+                        }
+                        AppLog.Warn($"Action {verb} failed for {file}: {error}");
+                    }
 
-                Report(1);
+                    int done = Interlocked.Increment(ref completed);
+                    if (degree > 1) progress?.Report(new ConversionProgress(done, files.Count, Path.GetFileName(file), 0));
+                    else Report(1);
+                }
+                finally { gate.Release(); }
             }
 
-            if (outputs.Count == 0)
+            if (degree > 1) await Task.WhenAll(Enumerable.Range(0, files.Count).Select(RunOne));
+            else for (int i = 0; i < files.Count; i++) await RunOne(i);
+
+            var orderedOutputs = outputs.OrderBy(o => o.Index).Select(o => o.Path).ToList();
+            if (orderedOutputs.Count == 0)
             {
                 if (alreadySmall > 0 && errors.Count == 0)
                     return new ConversionResult(true, alreadySmall == 1
                         ? "این فایل از قبل بهینه است؛ کوچک‌تر نشد و دست‌نخورده ماند."
-                        : $"{alreadySmall} فایل از قبل بهینه بودند و دست‌نخورده ماندند.", outputs, outputMap);
-                return new ConversionResult(false, "عملیات ناموفق بود. " + (errors.FirstOrDefault() ?? string.Empty), outputs, outputMap);
+                        : $"{alreadySmall} فایل از قبل بهینه بودند و دست‌نخورده ماندند.", orderedOutputs, outputMap);
+                return new ConversionResult(false, "عملیات ناموفق بود. " + (errors.FirstOrDefault() ?? string.Empty), orderedOutputs, outputMap, failed);
             }
 
-            string msg = $"{outputs.Count} از {files.Count} فایل با موفقیت پردازش شد ({ActionLabel(action)}).";
-            if (origTotal > 0 && outTotal > 0)
+            string msg = $"{orderedOutputs.Count} از {files.Count} فایل با موفقیت پردازش شد ({ActionLabel(action)}).";
+            if (origTotal > 0 && outTotal > 0 && verb is not ("ocr" or "pdflock" or "pdfunlock"))
             {
                 long saved = origTotal - outTotal;
                 if (saved > 0)
@@ -902,7 +1256,7 @@ public sealed class ConverterService
             if (errors.Count > 0)
                 msg += $" | {errors.Count} خطا";
 
-            return new ConversionResult(true, msg, outputs, outputMap);
+            return new ConversionResult(true, msg, orderedOutputs, outputMap, failed);
         }
         catch (OperationCanceledException)
         {
@@ -910,14 +1264,19 @@ public sealed class ConverterService
         }
         catch (Exception ex)
         {
-            AppLog.Error($"Conversion {action} failed", ex);
+            AppLog.Error($"Conversion {verb} failed", ex);
             return new ConversionResult(false, $"خطا: {ex.Message}", Array.Empty<string>());
         }
     }
 
+    /// <summary>Everything a single file's processing may need besides the file itself.</summary>
+    private sealed record JobContext(IReadOnlyList<string> Inputs, int VideoCount, string? Secret);
+
+    private static readonly string[] NoFfmpegVerbs = { "zip", "zipeach", "pdf", "pdfmerge", "pdfimages", "pdfsplit", "pdfrotate", "pdfextract", "pdflock", "pdfunlock", "ocr", "shelf", "copypath" };
+
     public static bool NeedsFfmpeg(string verb, string file)
     {
-        if (verb is "zip" or "zipeach" or "pdf" or "pdfmerge" or "pdfimages") return false;
+        if (NoFfmpegVerbs.Contains(verb)) return false;
         if (verb == "compress")
         {
             var kind = FileKinds.FromExtension(Path.GetExtension(file));
@@ -930,18 +1289,51 @@ public sealed class ConverterService
     public static bool ActionNeedsFfmpeg(IEnumerable<string> items, string action)
     {
         var (verb, _) = ParseAction(action);
-        if (verb is "zip" or "zipeach" or "pdf" or "pdfmerge" or "pdfimages" or "shelf" or "copypath") return false;
-        if (verb == "trim") return true;
+        if (NoFfmpegVerbs.Contains(verb)) return false;
+        if (verb is "trim" or "join") return true;
         return ExpandInputs(items, action).Any(f => NeedsFfmpeg(verb, f));
     }
 
     private async Task<(bool Ok, string Error)> ProcessOneAsync(string verb, string action, string file, string output,
-        CompressionSettings opts, string? ffmpegPath, Action<double> report, CancellationToken ct)
+        CompressionSettings opts, string? ffmpegPath, Action<double> report, JobContext context, CancellationToken ct)
     {
-        if (verb == "pdfimages")
+        switch (verb)
         {
-            var r = await DocumentTools.PdfToImagesAsync(file, output, new Progress<double>(report), ct);
-            return (r.Success, r.Error);
+            case "pdfimages":
+            {
+                var r = await DocumentTools.PdfToImagesAsync(file, output, new Progress<double>(report), ct);
+                return (r.Success, r.Error);
+            }
+            case "pdfsplit":
+            {
+                var r = await Task.Run(() => DocumentTools.SplitPdf(file, output, ct), ct);
+                return (r.Success, r.Error);
+            }
+            case "pdfrotate":
+            {
+                var r = await Task.Run(() => DocumentTools.RotatePdf(file, output, 90, ct), ct);
+                return (r.Success, r.Error);
+            }
+            case "pdfextract":
+            {
+                var r = await Task.Run(() => DocumentTools.ExtractPages(file, output, context.Secret ?? string.Empty, ct), ct);
+                return (r.Success, r.Error);
+            }
+            case "pdflock":
+            {
+                var r = await Task.Run(() => DocumentTools.ProtectPdf(file, output, context.Secret!, ct), ct);
+                return (r.Success, r.Error);
+            }
+            case "pdfunlock":
+            {
+                var r = await Task.Run(() => DocumentTools.UnlockPdf(file, output, context.Secret!, ct), ct);
+                return (r.Success, r.Error);
+            }
+            case "ocr":
+            {
+                var r = await OcrService.ExtractToFileAsync(file, output, new Progress<double>(report), ct);
+                return (r.Success, r.Error);
+            }
         }
 
         if (verb == "compress" && !NeedsFfmpeg(verb, file))
@@ -959,23 +1351,132 @@ public sealed class ConverterService
             return await Task.Run(() => ZipSingle(file, output, ct), ct);
         }
 
-        var meta = MediaProbeService.GetMediaMeta(file);
-        MediaStreams? streams = null;
-        if (verb is "mp4" or "mov" or "mkv" or "webm" or "m4a" or "mp3" or "opus" or "flac" || (verb == "compress" && FileKinds.IsVideo(file) && meta.DurationSeconds <= 0))
-            streams = await FfmpegProbe.ProbeAsync(ffmpegPath!, file, ct);
-
-        if (streams != null)
+        var result = await RunFfmpegActionAsync(verb, action, file, output, opts, ffmpegPath!, report, context, ct);
+        if (!result.Ok && opts.HardwareEncoder != null && FileKinds.IsVideo(file))
         {
-            var remux = BuildRemuxArguments(action, file, output, streams);
+            // GPU encoders fail on odd sizes, old drivers or busy sessions: the CPU always works.
+            AppLog.Warn($"GPU encode ({opts.HardwareEncoder}) failed, retrying on the CPU: {result.Error}");
+            TryDelete(output);
+            var cpu = opts.Clone();
+            cpu.HardwareEncoder = null;
+            result = await RunFfmpegActionAsync(verb, action, file, output, cpu, ffmpegPath!, report, context, ct);
+        }
+        return result;
+    }
+
+    private static async Task<(bool Ok, string Error)> RunFfmpegActionAsync(string verb, string action, string file, string output,
+        CompressionSettings opts, string ffmpegPath, Action<double> report, JobContext context, CancellationToken ct)
+    {
+        var meta = MediaProbeService.GetMediaMeta(file);
+
+        if (verb is "watermark" or "subburn" or "subsoft")
+        {
+            string work = Path.Combine(Path.GetTempPath(), "Negarkhaneh", Guid.NewGuid().ToString("N")[..10]);
+            try
+            {
+                Directory.CreateDirectory(work);
+                var streams = await FfmpegProbe.ProbeAsync(ffmpegPath, file, ct);
+                List<string> args;
+                if (verb == "watermark")
+                {
+                    var s = SettingsService.Current;
+                    string? textFile = null, fontFile = null;
+                    if (!string.IsNullOrWhiteSpace(s.WatermarkText) && FontAssets.EnsureFontsDir() != null)
+                    {
+                        File.WriteAllText(Path.Combine(work, "wm.txt"), s.WatermarkText.Trim(), new System.Text.UTF8Encoding(false));
+                        File.Copy(FontAssets.BoldFont, Path.Combine(work, "font.ttf"), true);
+                        textFile = "wm.txt";
+                        fontFile = "font.ttf";
+                    }
+                    string? logo = File.Exists(s.WatermarkImagePath) ? s.WatermarkImagePath : null;
+                    if (logo == null && textFile == null)
+                        return (false, "واترمارک تنظیم نشده است؛ متن یا لوگو را در تنظیمات ابزارهای رسانه وارد کنید.");
+                    int width = streams.Width > 0 ? streams.Width : meta.Width;
+                    args = BuildWatermarkArguments(file, output, new WatermarkSpec(logo, textFile, fontFile, s.WatermarkPosition, s.WatermarkOpacity, s.WatermarkSizePercent),
+                        width, FileKinds.IsVideo(file), opts.HardwareEncoder);
+                }
+                else
+                {
+                    string? sub = SubtitleTools.FindFor(file, context.Inputs, context.VideoCount);
+                    if (sub == null) return (false, "فایل زیرنویس (SRT/ASS/VTT) کنار ویدیو پیدا نشد.");
+                    string subName = SubtitleTools.PrepareUtf8Copy(sub, work);
+                    if (verb == "subburn")
+                    {
+                        if (FontAssets.EnsureFontsDir() is not { } fonts) return (false, "فونت زیرنویس آماده نشد.");
+                        string localFonts = Path.Combine(work, "fonts");
+                        Directory.CreateDirectory(localFonts);
+                        foreach (var ttf in Directory.GetFiles(fonts, "*.ttf")) File.Copy(ttf, Path.Combine(localFonts, Path.GetFileName(ttf)), true);
+                        var s = SettingsService.Current;
+                        string style = SubtitleTools.ForceStyle(ParseAction(action).Preset ?? "std", s.SubtitleFontSize, s.SubtitleColorHex);
+                        args = BuildSubtitleArguments(file, output, subName, burn: true, style, opts.HardwareEncoder);
+                    }
+                    else args = BuildSubtitleArguments(file, output, Path.Combine(work, subName), burn: false, string.Empty);
+                }
+                return await RunFfmpegAsync(ffmpegPath, args, report, ct, streams.DurationSeconds, workingDir: work);
+            }
+            finally
+            {
+                try { Directory.Delete(work, true); } catch { }
+            }
+        }
+
+        MediaStreams? probed = null;
+        if (verb is "mp4" or "mov" or "mkv" or "webm" or "m4a" or "mp3" or "opus" or "flac" || (verb == "compress" && FileKinds.IsVideo(file) && meta.DurationSeconds <= 0))
+            probed = await FfmpegProbe.ProbeAsync(ffmpegPath, file, ct);
+
+        if (probed != null)
+        {
+            var remux = BuildRemuxArguments(action, file, output, probed);
             if (remux != null)
             {
-                var (copied, _) = await RunFfmpegAsync(ffmpegPath!, remux, report, ct, streams.DurationSeconds);
+                var (copied, _) = await RunFfmpegAsync(ffmpegPath, remux, report, ct, probed.DurationSeconds);
                 if (copied && File.Exists(output) && new FileInfo(output).Length > 0) return (true, string.Empty);
                 TryDelete(output);
             }
         }
 
-        return await RunFfmpegAsync(ffmpegPath!, BuildArguments(action, file, output, opts, meta, streams), report, ct, streams?.DurationSeconds ?? 0);
+        double expected = probed?.DurationSeconds ?? 0;
+        if (verb == "speed" && meta.DurationSeconds > 0) expected = meta.DurationSeconds / SpeedOf(ParseAction(action).Preset);
+        return await RunFfmpegAsync(ffmpegPath, BuildArguments(action, file, output, opts, meta, probed), report, ct, expected);
+    }
+
+    private static async Task<ConversionResult> RunJoinAsync(List<string> files, string ffmpeg, CompressionSettings opts,
+        IProgress<ConversionProgress>? progress, CancellationToken ct)
+    {
+        var clips = new List<(string Path, MediaStreams Streams)>();
+        foreach (var f in files) clips.Add((f, await FfmpegProbe.ProbeAsync(ffmpeg, f, ct)));
+        string firstExt = Path.GetExtension(files[0]).ToLowerInvariant();
+        string ext = VideoContainersKept.Contains(firstExt) ? (firstExt == ".m4v" ? ".mp4" : firstExt) : ".mp4";
+        string output = GetUniquePath(Path.Combine(Path.GetDirectoryName(files[0])!, $"Joined_{DateTime.Now:yyyyMMdd_HHmmss}{ext}"));
+        string list = Path.Combine(Path.GetTempPath(), "Negarkhaneh", "concat_" + Guid.NewGuid().ToString("N")[..8] + ".txt");
+        Directory.CreateDirectory(Path.GetDirectoryName(list)!);
+        try
+        {
+            File.WriteAllText(list, BuildConcatList(files), new System.Text.UTF8Encoding(false));
+            double total = clips.Sum(c => c.Streams.DurationSeconds);
+            void Report(double f) => progress?.Report(new ConversionProgress(0, 1, Path.GetFileName(output), f));
+            var (ok, error) = await RunFfmpegAsync(ffmpeg, BuildJoinArguments(clips, output, list, opts.HardwareEncoder), Report, ct, total);
+            if (!ok && opts.HardwareEncoder != null)
+            {
+                TryDelete(output);
+                (ok, error) = await RunFfmpegAsync(ffmpeg, BuildJoinArguments(clips, output, list, null), Report, ct, total);
+            }
+            if (!ok || !File.Exists(output))
+            {
+                TryDelete(output);
+                return new ConversionResult(false, "چسباندن ویدیوها ناموفق بود: " + error, Array.Empty<string>(), null, files);
+            }
+            return new ConversionResult(true, $"{files.Count} ویدیو به هم چسبید: {Path.GetFileName(output)} ({FileKinds.FormatSize(new FileInfo(output).Length)})", new[] { output });
+        }
+        catch (OperationCanceledException)
+        {
+            TryDelete(output);
+            throw;
+        }
+        finally
+        {
+            try { File.Delete(list); } catch { }
+        }
     }
 
     private static (bool Ok, string Error) ZipSingle(string file, string output, CancellationToken ct)
@@ -1123,17 +1624,20 @@ public sealed class ConverterService
         var (verb, preset) = ParseAction(action);
         string label = ActionLabels.TryGetValue(verb, out var l) ? l : verb.ToUpperInvariant();
         if (preset != null && PresetLabels.TryGetValue(preset, out var p)) label += " — " + p;
+        else if (preset != null && preset.StartsWith("u.", StringComparison.Ordinal) && FindCustomPreset(preset[2..]) is { } custom)
+            label += " — " + custom.Name;
         return label;
     }
 
     private static readonly Regex DurationRegex = new(@"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", RegexOptions.Compiled);
 
     internal static async Task<(bool Ok, string Error)> RunFfmpegAsync(
-        string ffmpegPath, List<string> arguments, Action<double>? onFraction, CancellationToken ct, double expectedDuration = 0)
+        string ffmpegPath, List<string> arguments, Action<double>? onFraction, CancellationToken ct, double expectedDuration = 0, string? workingDir = null)
     {
         var psi = new ProcessStartInfo
         {
             FileName = ffmpegPath,
+            WorkingDirectory = workingDir ?? string.Empty,
             CreateNoWindow = true,
             UseShellExecute = false,
             RedirectStandardError = true,

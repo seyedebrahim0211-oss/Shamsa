@@ -65,6 +65,17 @@ public partial class App
         {
             if (TryHandleFolderArgs(args)) return true;
             bool Has(string a) => args.Any(x => x.Equals(a, StringComparison.OrdinalIgnoreCase));
+            // --action <action> "file"…: Explorer's Negarkhaneh menu (one process per selected file → batched into one job)
+            int actionAt = Array.FindIndex(args, a => a.Equals("--action", StringComparison.OrdinalIgnoreCase));
+            if (actionAt >= 0 && actionAt + 1 < args.Length)
+            {
+                string action = args[actionAt + 1];
+                var files = args.Skip(actionAt + 2).Select(a => a.Trim('"')).Where(p => File.Exists(p) || Directory.Exists(p)).ToList();
+                if (Views.MediaActions.IsKnownAction(action) && files.Count > 0) QueueExplorerAction(action, files);
+                return true;
+            }
+            if (Has("--queue")) { Views.JobQueueWindow.ShowQueue(); return true; }
+            if (Has("--media-settings")) { Views.MediaToolsSettingsWindow.ShowSettings(); return true; }
             // --trim "file": open the video/audio trim window (shortcuts, Explorer verbs, scripts)
             int trimAt = Array.FindIndex(args, a => a.Equals("--trim", StringComparison.OrdinalIgnoreCase));
             if (trimAt >= 0 && trimAt + 1 < args.Length && File.Exists(args[trimAt + 1]))
@@ -94,6 +105,46 @@ public partial class App
         }
         catch (Exception ex) { AppLog.Error("Handling feature arguments failed", ex); }
         return false;
+    }
+
+    private readonly Dictionary<string, List<string>> _pendingExplorerActions = new(StringComparer.OrdinalIgnoreCase);
+    private System.Windows.Threading.DispatcherTimer? _explorerActionTimer;
+
+    /// <summary>
+    /// Explorer starts one process per selected file; collect them for a moment so ten selected photos
+    /// become a single job (one notification, one progress) instead of ten.
+    /// </summary>
+    private void QueueExplorerAction(string action, List<string> files)
+    {
+        if (!_pendingExplorerActions.TryGetValue(action, out var list))
+            _pendingExplorerActions[action] = list = new List<string>();
+        foreach (var f in files)
+            if (!list.Contains(f, StringComparer.OrdinalIgnoreCase)) list.Add(f);
+        _explorerActionTimer ??= new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(900) };
+        _explorerActionTimer.Stop();
+        _explorerActionTimer.Tick -= FlushExplorerActions;
+        _explorerActionTimer.Tick += FlushExplorerActions;
+        _explorerActionTimer.Start();
+    }
+
+    private void FlushExplorerActions(object? sender, EventArgs e)
+    {
+        _explorerActionTimer?.Stop();
+        var batch = _pendingExplorerActions.ToList();
+        _pendingExplorerActions.Clear();
+        foreach (var (action, files) in batch)
+        {
+            try
+            {
+                int ahead = JobQueue.PendingCount;
+                var job = Views.MediaActions.Start(action, files);
+                if (job != null)
+                    Notifier.Show(ahead > 0
+                        ? $"«{job.Label}» برای {files.Count} فایل به صف اضافه شد ({ahead} کار جلوتر)."
+                        : $"«{job.Label}» برای {files.Count} فایل شروع شد.");
+            }
+            catch (Exception ex) { AppLog.Error("Explorer action failed", ex); }
+        }
     }
 
     /// <summary>
@@ -139,6 +190,8 @@ public partial class App
         menu.Items.Add("🎥 ضبط صفحه (Ctrl+Alt+R)", null, (_, _) => OpenHub("capture.recorder"));
         menu.Items.Add("📸 اسکرین‌شات (Ctrl+Alt+S)", null, (_, _) => RecorderFeature.TakeScreenshot());
         menu.Items.Add("🎨 استودیو پوشه: آیکون و قفل", null, (_, _) => OpenHub("folders.studio"));
+        menu.Items.Add("📋 صف کارهای رسانه", null, (_, _) => Views.JobQueueWindow.ShowQueue());
+        menu.Items.Add("⚙ ابزارهای رسانه: پریست‌ها، واترمارک، زیرنویس", null, (_, _) => Views.MediaToolsSettingsWindow.ShowSettings());
         menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
         menu.Items.Add("🖥 استودیو دسکتاپ (نوار بالا، داک، پنجره‌ها)", null, (_, _) => OpenHub("desktop.home"));
         menu.Items.Add("🧩 ویجت‌ها و اوقات شرعی", null, (_, _) => OpenHub("desktop.widgets"));

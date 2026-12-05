@@ -68,6 +68,14 @@ public partial class App : Application
     {
         // ---- single instance: a second launch just opens the dashboard of the running one
         // SHAMSA_DEV_INSTANCE lets a development build run beside the installed app (separate mutex/event).
+        // The uninstaller runs "Shamsa.exe --unregister-shell" to remove the per-user Explorer menu.
+        if (e.Args.Any(a => a.Equals("--unregister-shell", StringComparison.OrdinalIgnoreCase)))
+        {
+            try { ExplorerMenu.RemoveAll(); } catch { }
+            Shutdown();
+            return;
+        }
+
         string devSuffix = Environment.GetEnvironmentVariable("SHAMSA_DEV_INSTANCE") ?? string.Empty;
         _singleInstanceMutex = new Mutex(true, MutexName + devSuffix, out bool isFirst);
         if (!isFirst)
@@ -106,7 +114,16 @@ public partial class App : Application
         _donutWindow = new DonutMenuWindow(_converterService);
         _hotkeyService.HotkeyPressed += () => Dispatcher.BeginInvoke(OnDonutHotkeyPressed);
         _donutWindow.SendToShelfRequested += files => _shelfWindow.AddFiles(files);
-        _donutWindow.BusyChanged += busy => SetTrayBusy(busy);
+        _donutWindow.BusyChanged += busy => SetTrayBusy(busy || JobQueue.IsBusy);
+        JobQueue.Changed += () => Dispatcher.BeginInvoke(() => SetTrayBusy(JobQueue.IsBusy || (_donutWindow?.IsShowingProgress ?? false)));
+        JobQueue.JobFinished += job =>
+        {
+            if (job.State == JobState.Cancelled || job.Result == null) return;
+            string msg = job.Result.Message;
+            if (job.CanRetry) msg += " — برای تلاش دوباره، «صف کارهای رسانه» را از منوی سینی باز کنید.";
+            Notifier.Show(msg, job.Result.Outputs.FirstOrDefault());
+        };
+        _ = Task.Run(ExplorerMenu.Sync);
 
         Notifier.Requested += (msg, path) => Dispatcher.BeginInvoke(() => ShowNotification(msg, path));
         SettingsService.Changed += () => Dispatcher.BeginInvoke(() =>
@@ -217,7 +234,7 @@ public partial class App : Application
         _installingUpdate = true;
         try
         {
-            string installer = Path.Combine(UpdateService.UpdatesDirectory, release.FileName);
+            string installer = UpdateService.StagedInstallerPath(release);
             await UpdateService.LaunchInstallerAsync(installer, release, silent: true);
             AppLog.Info($"Idle auto-install of {release.Version} started");
             Shutdown();
@@ -230,7 +247,7 @@ public partial class App : Application
     }
 
     private bool IsAppBusy() =>
-        (_donutWindow?.IsShowingProgress ?? false) || (_donutWindow?.IsVisible ?? false) || FeatureBusy();
+        (_donutWindow?.IsShowingProgress ?? false) || (_donutWindow?.IsVisible ?? false) || FeatureBusy() || JobQueue.IsBusy;
 
     // ------------------------------------------------------------------ forwarded command lines (Explorer verbs)
 

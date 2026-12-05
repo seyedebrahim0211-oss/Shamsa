@@ -1,4 +1,4 @@
-using System.Buffers.Binary;
+﻿using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using System.Windows.Media.Imaging;
@@ -178,6 +178,7 @@ public static class MediaProbeService
     {
         long pos = start;
         Span<byte> hdr = stackalloc byte[16];
+        Span<byte> mvhd = stackalloc byte[32]; // allocated once (CA2014)
         int safety = 0;
         int foundW = 0, foundH = 0;
         double durationSec = 0;
@@ -206,7 +207,6 @@ public static class MediaProbeService
                 long payloadLen = boxSize - payloadOffset;
                 if (payloadLen >= 20)
                 {
-                    Span<byte> mvhd = stackalloc byte[32];
                     int toRead = (int)Math.Min(32, payloadLen);
                     fs.Position = pos + payloadOffset;
                     if (fs.Read(mvhd[..toRead]) >= 20)
@@ -244,6 +244,7 @@ public static class MediaProbeService
     {
         long pos = start;
         Span<byte> hdr = stackalloc byte[16];
+        Span<byte> buf = stackalloc byte[96]; // allocated once: stackalloc inside the loop grows the stack (CA2014)
         int safety = 0;
 
         while (pos + 8 <= end && ++safety < 64)
@@ -270,7 +271,6 @@ public static class MediaProbeService
                 long payloadLen = boxSize - payloadOffset;
                 if (payloadLen >= 84)
                 {
-                    Span<byte> buf = stackalloc byte[96];
                     int toRead = (int)Math.Min(96, payloadLen);
                     fs.Position = pos + payloadOffset;
                     if (fs.Read(buf[..toRead]) >= 84)

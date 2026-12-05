@@ -1,4 +1,4 @@
-﻿using System.IO.Compression;
+using System.IO.Compression;
 using System.Net.Http;
 
 namespace Shamsa.Services;
@@ -8,8 +8,24 @@ public static class FfmpegManager
     private static readonly string LocalDir = Path.Combine(AppPaths.DataDir, "ffmpeg");
     private static readonly string LocalExe = Path.Combine(LocalDir, "ffmpeg.exe");
 
-    /// <summary>Copy shipped inside the installer (publishfmpeg). Updated together with the app.</summary>
+    /// <summary>Copy shipped inside the installer (publish\ffmpeg). Updated together with the app.</summary>
     public static string BundledDir => Path.Combine(AppContext.BaseDirectory, "ffmpeg");
+
+    /// <summary>Version of the bundled FFmpeg (ffmpeg\VERSION.txt written by the release build), or null.</summary>
+    public static string? BundledVersion
+    {
+        get
+        {
+            try
+            {
+                string file = Path.Combine(BundledDir, "VERSION.txt");
+                if (!File.Exists(file) || !File.Exists(Path.Combine(BundledDir, "ffmpeg.exe"))) return null;
+                string v = File.ReadAllText(file).Trim();
+                return v.Length is > 0 and < 32 ? v : null;
+            }
+            catch { return null; }
+        }
+    }
 
     /// <summary>
     /// Download sources tried in order: the GitHub mirror is reachable in more networks than gyan.dev.
