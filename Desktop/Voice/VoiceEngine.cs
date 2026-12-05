@@ -1,4 +1,4 @@
-using System.IO.Compression;
+﻿using System.IO.Compression;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Speech.AudioFormat;
@@ -52,7 +52,11 @@ internal static class VoiceEngine
         finally { try { if (Directory.Exists(stage)) Directory.Delete(stage, true); } finally { InstallGate.Release(); } }
     }
 
-    internal static string Decode(byte[] pcm, VoiceLanguage language, List<VoiceCommand> commands)
+    /// <summary>
+    /// Persian: free decoding (any sentence, read by <see cref="VoiceIntents"/>). Finglish: the Windows English
+    /// recogniser constrained to the command phrases. Returns the text and the average word confidence.
+    /// </summary>
+    internal static (string Text, double Confidence) Decode(byte[] pcm, VoiceLanguage language, List<VoiceCommand> commands)
     {
         lock (RecognitionGate)
         {
@@ -60,12 +64,7 @@ internal static class VoiceEngine
             {
                 _model ??= new Model(Location);
                 using var rec = new VoskRecognizer(_model, 16000);
-                rec.SetWords(true);
-                rec.AcceptWaveform(pcm, pcm.Length);
-                using var result = JsonDocument.Parse(rec.FinalResult());
-                if (!result.RootElement.TryGetProperty("result", out var words) || words.GetArrayLength() == 0 ||
-                    words.EnumerateArray().Average(w => w.GetProperty("conf").GetDouble()) < 0.65) return "";
-                return result.RootElement.GetProperty("text").GetString() ?? "";
+                return Run(rec, pcm);
             }
             var info = SpeechRecognitionEngine.InstalledRecognizers().FirstOrDefault(r => r.Culture.TwoLetterISOLanguageName == "en")
                 ?? throw new InvalidOperationException("بستهٔ گفتار انگلیسی را از تنظیمات زبان ویندوز نصب کنید.");
@@ -74,7 +73,33 @@ internal static class VoiceEngine
             using var input = new MemoryStream(pcm);
             engine.SetInputToAudioStream(input, new SpeechAudioFormatInfo(16000, AudioBitsPerSample.Sixteen, AudioChannel.Mono));
             var heard = engine.Recognize();
-            return heard?.Confidence >= 0.65 ? heard.Text : "";
+            return heard == null ? ("", 0) : (heard.Text, heard.Confidence);
         }
+    }
+
+    /// <summary>
+    /// Second Persian pass limited to the known command sentences (Vosk runtime grammar): when free decoding
+    /// heard something unclear, this picks the closest real command. Words missing from the model are ignored.
+    /// </summary>
+    internal static (string Text, double Confidence) DecodeWithGrammar(byte[] pcm, IEnumerable<string> phrases)
+    {
+        lock (RecognitionGate)
+        {
+            var list = phrases.Where(p => p.Length > 0).Distinct().Take(1500).Append("[unk]").ToList();
+            _model ??= new Model(Location);
+            using var rec = new VoskRecognizer(_model, 16000, JsonSerializer.Serialize(list));
+            return Run(rec, pcm);
+        }
+    }
+
+    private static (string, double) Run(VoskRecognizer rec, byte[] pcm)
+    {
+        rec.SetWords(true);
+        rec.AcceptWaveform(pcm, pcm.Length);
+        using var result = JsonDocument.Parse(rec.FinalResult());
+        string text = result.RootElement.TryGetProperty("text", out var t) ? t.GetString() ?? "" : "";
+        if (!result.RootElement.TryGetProperty("result", out var words) || words.GetArrayLength() == 0) return ("", 0);
+        double conf = words.EnumerateArray().Average(w => w.GetProperty("conf").GetDouble());
+        return (text.Replace("[unk]", "").Trim(), conf);
     }
 }

@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
 using Shamsa.Desktop.Launcher;
@@ -223,7 +223,7 @@ public static class VoiceCommands
         else DesktopEvents.RequestLauncher();
     }
 
-    private static void RunApp(LauncherResult app)
+    internal static void RunApp(LauncherResult app)
     {
         try
         {

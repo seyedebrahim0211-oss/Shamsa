@@ -12,11 +12,12 @@ public static class VoiceStudioPage
         var v = s.Voice;
         var root = new StackPanel { FlowDirection = FlowDirection.RightToLeft };
         root.Children.Add(StudioUi.Title("فرمان صوتی فارسی"));
-        root.Children.Add(StudioUi.Muted("دکمه را نگه دارید، فرمان را بگویید و رها کنید. تشخیص روی همین رایانه انجام می‌شود."));
+        root.Children.Add(StudioUi.Muted("فرمان را طبیعی بگویید؛ گفتن کلمهٔ بیدارباش لازم نیست و ترتیب کلمه‌ها و کلمه‌هایی مثل «لطفاً» و «رو» مهم نیست. تشخیص روی همین رایانه و بدون اینترنت انجام می‌شود."));
         var card = StudioUi.Card(root, "فرمان صوتی");
-        card.Children.Add(StudioUi.Toggle("فعال‌سازی میانبر سراسری میکروفون", "یک بار بزنید و صحبت کنید؛ دوباره بزنید تا فرمان اجرا شود. ضبط پس از ۳۰ ثانیه پایان می‌یابد.", v.Enabled, x => { v.Enabled = x; changed(); }));
+        card.Children.Add(StudioUi.Toggle("فعال‌سازی میانبر سراسری میکروفون", "میانبر را بزنید و فرمان را بگویید. ضبط پس از ۳۰ ثانیه پایان می‌یابد.", v.Enabled, x => { v.Enabled = x; changed(); }));
         card.Children.Add(DesktopStudioView.ShortcutEditor(v.HotkeyModifiers, v.HotkeyKey, VoiceModule.Shortcut,
             (mods, key) => { v.HotkeyModifiers = mods; v.HotkeyKey = key; changed(); }));
+        card.Children.Add(StudioUi.Toggle("پایان خودکار پس از مکث", "بعد از تمام شدن جمله، فرمان خودکار اجرا می‌شود و لازم نیست میانبر را دوباره بزنید.", v.AutoStop, x => { v.AutoStop = x; changed(); }));
         var wake = new TextBox { Text = v.WakeWord, Width = 180, HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(6, 4, 6, 4) };
         wake.TextChanged += (_, _) => { v.WakeWord = wake.Text.Trim(); changed(); };
         card.Children.Add(StudioUi.Labeled("کلمه بیدارباش", wake));
@@ -38,7 +39,13 @@ public static class VoiceStudioPage
         var help = StudioUi.Card(root, "فرمان‌ها");
         foreach (var (fa, fin, desc) in new[]
         {
-            ("نگار باز کن کروم", "negar baz kon chrome", "اجرای برنامه"),
+            ("کروم رو باز کن · تلگرام", "negar baz kon chrome", "اجرای برنامه (نام فارسی یا انگلیسی)"),
+            ("صدا رو بذار روی پنجاه · صدا ده تا بیشتر", "—", "تنظیم دقیق صدا"),
+            ("قیمت دلار رو جستجو کن", "—", "جستجو با متن"),
+            ("تایمر پنج دقیقه · ده دقیقه دیگه خبرم کن", "—", "تایمر"),
+            ("ساعت چنده · امروز چندمه", "—", "ساعت و تاریخ شمسی"),
+            ("پنجره رو ببند · کوچک کن", "—", "پنجرهٔ فعال"),
+            ("دوباره", "—", "تکرار فرمان قبلی"),
             ("نگار جستجو", "negar jostojoo", "جستجوی سریع"),
             ("نگار چیدمان ستونی / سطری / مارپیچی / تک پنجره", "negar chidman sotuni / satri / marpichi / tak panjere", "چیدمان پنجره‌ها"),
             ("نگار حالت کار", "negar halate kar · negar halate yek", "چیدمان ذخیره‌شده"),

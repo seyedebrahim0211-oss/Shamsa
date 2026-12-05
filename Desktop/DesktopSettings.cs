@@ -255,6 +255,7 @@ public sealed class VoiceSettings
     public string WakeWord { get; set; } = "نگار";
     public bool PreferPersian { get; set; } = true;      // fa-IR recogniser when installed, else Finglish phrases
     public bool Feedback { get; set; } = true;           // small toast showing what was heard
+    public bool AutoStop { get; set; } = true;           // global shortcut: stop listening after a short silence
 }
 
 public sealed class WidgetPlacement
