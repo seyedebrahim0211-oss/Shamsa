@@ -385,7 +385,7 @@ internal sealed class TopBarView : Border
         greg.Margin = new Thickness(8, 0, 0, 0);
         var row = Row(time, date, greg);
         Border chip = null!;
-        chip = Chip(row, () => ToggleCalendar(chip));
+        chip = Chip(row, () => ToggleCalendar(chip), "کلیک راست · پنل سریع", Shamsa.Views.QuickPanel.Open);
         _updaters.Add(() =>
         {
             var now = _state.Now;
@@ -710,6 +710,7 @@ internal sealed class TopBarView : Border
             item.Click += (_, _) => Run(a);
             menu.Items.Add(item);
         }
+        Add("", "پنل سریع نگارخانه", Shamsa.Views.QuickPanel.Open);
         Add("", "داشبورد و تنظیمات نگارخانه", () => DesktopEvents.RequestStudio(null));
         Add("", "شخصی‌سازی نوار بالا", () => DesktopEvents.RequestStudio("topbar"));
         Add("", "مرکز کنترل", DesktopEvents.RequestControlCenter);

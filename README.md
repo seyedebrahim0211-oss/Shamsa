@@ -12,11 +12,19 @@
 <p align="center">
   <img src="https://img.shields.io/badge/.NET-8.0-14B8A6?style=flat-square" alt=".NET 8"/>
   <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11-0B1324?style=flat-square" alt="Windows"/>
-  <img src="https://img.shields.io/badge/Version-3.7.0-F6D379?style=flat-square" alt="Version 3.7.0"/>
+  <img src="https://img.shields.io/badge/Version-3.14.0-F6D379?style=flat-square" alt="Version 3.14.0"/>
   <img src="https://img.shields.io/badge/License-MIT-E5B85B?style=flat-square" alt="MIT License"/>
 </p>
 
 ---
+
+## نگارخانه ۳٫۱۴
+
+در صفحهٔ اصلی «پنل سریع» را باز کنید. از منوی کنار ساعت ویندوز و راست‌کلیک روی ساعت نوار بالا نیز در دسترس است. از بخش ویجت‌ها می‌توانید ظاهر شیشه‌ای و از قسمت داک نمایش روی همهٔ مانیتورها را فعال کنید.
+
+برای ارسال، فایل‌ها را در منوی دایره‌ای با Alt ← به گوشی انتخاب کنید یا از صفحهٔ اصلی روی «ارسال به گوشی» کلیک کنید. فقط در شبکهٔ خصوصی مطمئن استفاده کنید. لینک HTTP رمزگذاری نشده و تا ۱۵ دقیقه یا بستن پنجره معتبر است. در صورت وجود چند کارت شبکه، نشانی درست را انتخاب و دوباره کد بسازید. دریافت از گوشی جداست و ذخیرهٔ هر فایل تأیید می‌خواهد.
+
+دستیار از کلید شخصی در همان صفحه استفاده می‌کند. فایل تقویم، متن آهنگ و دفتر مالی محلی هستند. ارقام دفتر به تومان‌اند و به Ayasa Finance ارسال نمی‌شوند. نرم‌افزار به صورت نصبی و پرتابل موتور انتقال را همراه دارد. برای ساخت از سورس، SDK نسخهٔ ۸ با ASP.NET Core و Windows Desktop لازم است.
 
 ## نگارخانه ۳٫۶
 
@@ -104,7 +112,7 @@
 
 **[دریافت آخرین نسخه در GitHub Releases](https://github.com/seyedebrahim0211-oss/Shamsa/releases/latest)**
 
-فایل `Shamsa-Setup-v3.7.0-win-x64.exe` را اجرا کنید. نسخه نصبی
+فایل `Shamsa-Setup-v3.14.0-win-x64.exe` را اجرا کنید. نسخه نصبی
 خودکفا (self-contained) است و نیاز به نصب جداگانه .NET ندارد.
 FFmpeg برای قابلیت تبدیل درصورت نیاز با دکمه داخل اپ دانلود و نصب می‌شود.
 فایل‌ها در مسیر پروفایل کاربر نصب می‌شوند و حذف نصب از Settings ویندوز امکان‌پذیر است.
