@@ -29,9 +29,9 @@ public partial class DonutMenuWindow : Window
     }
 
     // پالت خوانا و پرکنتراست نگارخانه (کاشی لاجوردی، فیروزه نیشابوری و طلایی روشن)
-    private static readonly Brush SliceNormalBg = FrozenGrad("#FF1D335B", "#FF122140");
-    private static readonly Brush SliceSubmenuBg = FrozenGrad("#FF233F6E", "#FF16294D");
-    private static readonly Brush SliceHoverBg = FrozenGrad("#FF14B8A6", "#FF0D9488");
+    private static readonly Brush SliceNormalBg = FrozenGrad("#CE405C80", "#AC102341");
+    private static readonly Brush SliceSubmenuBg = FrozenGrad("#DD376390", "#BA112D51");
+    private static readonly Brush SliceHoverBg = FrozenGrad("#FF3DA4E6", "#FF1256A7");
     private static readonly Brush SliceBorderHover = Frozen("#FFFFE599");
     private static readonly Brush LabelNormalFg = Frozen("#FFFFFFFF");
     private static readonly Brush SubmenuMarkFg = Frozen("#FFF6D379");
@@ -56,6 +56,18 @@ public partial class DonutMenuWindow : Window
     private DonutFace _tools = DonutMenuCatalog.Tools(Array.Empty<string>());
     private readonly Stack<DonutFace> _submenus = new();
     private bool _showTools;
+    private bool _operations;
+    private DonutFace Operations()
+    {
+        var items = new List<DonutItem>();
+        if (Files.All(File.Exists))
+            items.Add(new("📱","به گوشی","phone","ارسال به گوشی با QR در شبکهٔ محلی"));
+        items.Add(new("⧉","کپی مسیر","copypath","کپی مسیر انتخاب‌ها"));
+        items.Add(new("📂","در پوشه","reveal","نمایش اولین مورد در اکسپلورر"));
+        items.Add(new("＋","افزودن","append","انتخاب فایل‌های بیشتر"));
+        items.Add(new("▤","قفسه","shelf","افزودن به قفسه"));
+        return new DonutFace(Files.Count == 1 ? Path.GetFileName(Files[0]) : "عملیات", items);
+    }
     private bool _isFlipping;
     private DateTime _lastWheelFlip = DateTime.MinValue;
     private string[]? _currentFiles;
@@ -65,7 +77,7 @@ public partial class DonutMenuWindow : Window
     public bool IsShortcutMode { get; private set; }
 
     private bool IsInteractiveClickMode => IsDemoMode || IsShortcutMode;
-    private DonutFace CurrentFace => _submenus.Count > 0 ? _submenus.Peek() : _showTools && _tools.Items.Count > 0 ? _tools : _primary;
+    private DonutFace CurrentFace => _submenus.Count > 0 ? _submenus.Peek() : _operations ? Operations() : _showTools && _tools.Items.Count > 0 ? _tools : _primary;
     private IReadOnlyList<string> Files => _currentFiles ?? Array.Empty<string>();
 
     public event Action<string[]>? SendToShelfRequested;
@@ -131,6 +143,7 @@ public partial class DonutMenuWindow : Window
         IsShortcutMode = false;
         _isFlipping = false;
         _currentFiles = null;
+        _operations = false;
         _showTools = false;
         _submenus.Clear();
         RebuildFaces();
@@ -149,6 +162,7 @@ public partial class DonutMenuWindow : Window
         IsShortcutMode = true;
         _isFlipping = false;
         _currentFiles = files;
+        _operations = false;
         _showTools = false;
         _submenus.Clear();
         RebuildFaces();
@@ -283,7 +297,7 @@ public partial class DonutMenuWindow : Window
     private void SetDefaultHint()
     {
         if (_submenus.Count > 0) CenterHint.Text = "وسط ⟵ بازگشت";
-        else if (_tools.Items.Count > 0) CenterHint.Text = _showTools ? "Tab ⟵ برگشت" : (IsInteractiveClickMode ? "کلیک / Tab ⟳ بیشتر" : "Tab ⟳ ابزار بیشتر");
+        else if (IsInteractiveClickMode) CenterHint.Text = _operations ? "Tab · بازگشت" : "Alt · به گوشی";
         else CenterHint.Text = IsInteractiveClickMode ? "۱ تا " + ToFa(_slices.Count == 0 ? CurrentFace.Items.Count : _slices.Count) + " انتخاب" : string.Empty;
     }
 
@@ -332,8 +346,11 @@ public partial class DonutMenuWindow : Window
     {
         if (_isFlipping || IsShowingProgress) return;
         if (_submenus.Count > 0) { Navigate(() => _submenus.Pop()); return; }
-        if (_tools.Items.Count == 0) return;
-        Navigate(() => _showTools = !_showTools);
+        Navigate(() => {
+            if (_operations) { _operations = _showTools = false; }
+            else if (!_showTools && _tools.Items.Count > 0) _showTools = true;
+            else _operations = true;
+        });
     }
 
     private void OpenSubmenu(DonutItem item)
@@ -679,6 +696,21 @@ public partial class DonutMenuWindow : Window
     {
         switch (action)
         {
+            case "phone":
+                HideMenu();
+                new PhoneWindow(files).Show();
+                return;
+            case "append":
+                var cursor = System.Windows.Forms.Cursor.Position;
+                HideMenu();
+                var picker = new Microsoft.Win32.OpenFileDialog { Multiselect = true };
+                OpenForFiles(picker.ShowDialog() == true ? files.Concat(picker.FileNames).Distinct(StringComparer.OrdinalIgnoreCase).ToArray() : files, new Point(cursor.X,cursor.Y));
+                return;
+            case "reveal":
+                HideMenu();
+                try { System.Diagnostics.Process.Start("explorer.exe", "/select,\"" + files[0] + "\""); }
+                catch { Notifier.Show("پوشه باز نشد."); }
+                return;
             case "shelf":
                 HideMenu();
                 SendToShelfRequested?.Invoke(files);
@@ -830,6 +862,7 @@ public partial class DonutMenuWindow : Window
         _dragFiles = null;
         if (_estimateCache.Count > 64) _estimateCache.Clear();
         _submenus.Clear();
+        _operations = false;
         _showTools = false;
         RootScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
         RootScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
@@ -845,6 +878,17 @@ public partial class DonutMenuWindow : Window
 
     private void Window_KeyDown(object sender, KeyEventArgs e)
     {
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (IsInteractiveClickMode && !IsShowingProgress && !e.IsRepeat && key is Key.LeftAlt or Key.RightAlt or Key.LeftCtrl or Key.RightCtrl or Key.LeftShift or Key.RightShift)
+        {
+            e.Handled = true;
+            Navigate(() => {
+                _submenus.Clear();
+                _operations = key is Key.LeftAlt or Key.RightAlt;
+                _showTools = key is Key.LeftCtrl or Key.RightCtrl;
+            });
+            return;
+        }
         if (e.Key == Key.Escape)
         {
             e.Handled = true;

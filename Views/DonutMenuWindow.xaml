@@ -22,25 +22,25 @@
 
     <Window.Resources>
         <RadialGradientBrush x:Key="DonutBackdropBrush" Center="0.5,0.5" RadiusX="0.5" RadiusY="0.5">
-            <GradientStop Color="#F2122240" Offset="0"/>
-            <GradientStop Color="#EB0C172D" Offset="0.72"/>
-            <GradientStop Color="#E2070F1F" Offset="1"/>
+            <GradientStop Color="#ED142649" Offset="0"/>
+            <GradientStop Color="#C6172947" Offset="0.72"/>
+            <GradientStop Color="#A7173254" Offset="1"/>
         </RadialGradientBrush>
 
         <RadialGradientBrush x:Key="CenterHubBrush" Center="0.45,0.35" RadiusX="0.65" RadiusY="0.65">
-            <GradientStop Color="#FF1A2F57" Offset="0"/>
-            <GradientStop Color="#FF0E1B36" Offset="0.72"/>
-            <GradientStop Color="#FF081022" Offset="1"/>
+            <GradientStop Color="#FF419FF4" Offset="0"/>
+            <GradientStop Color="#F51D639D" Offset="0.72"/>
+            <GradientStop Color="#EE124169" Offset="1"/>
         </RadialGradientBrush>
 
         <LinearGradientBrush x:Key="GoldRimBrush" StartPoint="0,0" EndPoint="1,1">
-            <GradientStop Color="#FFFFECA8" Offset="0"/>
-            <GradientStop Color="#FFE5B85B" Offset="0.5"/>
-            <GradientStop Color="#FFB98229" Offset="1"/>
+            <GradientStop Color="#FFE8FBFF" Offset="0"/>
+            <GradientStop Color="#9668DAEB" Offset="0.5"/>
+            <GradientStop Color="#E554C7FF" Offset="1"/>
         </LinearGradientBrush>
 
         <Style x:Key="SliceStyle" TargetType="Border">
-            <Setter Property="BorderThickness" Value="2"/>
+            <Setter Property="BorderThickness" Value="1.25"/>
             <Setter Property="AllowDrop" Value="True"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="RenderTransformOrigin" Value="0.5,0.5"/>
@@ -81,12 +81,22 @@
             <!-- حلقه پس‌زمینه لاجوردی با حاشیه طلایی (خوانا روی هر پس‌زمینه روشن یا تیره) -->
             <Ellipse Canvas.Left="16" Canvas.Top="16" Width="328" Height="328"
                      Fill="{StaticResource DonutBackdropBrush}"
-                     Stroke="#8CE5B85B" StrokeThickness="1.6" IsHitTestVisible="False">
+                     Stroke="#BDDAF6FF" StrokeThickness="1.6" IsHitTestVisible="False">
                 <Ellipse.Effect>
                     <DropShadowEffect Color="#000000" BlurRadius="22" ShadowDepth="4" Opacity="0.55"/>
                 </Ellipse.Effect>
             </Ellipse>
 
+            <Ellipse Canvas.Left="21" Canvas.Top="21" Width="318" Height="318" IsHitTestVisible="False">
+                <Ellipse.Fill>
+                    <LinearGradientBrush StartPoint="0.2,0" EndPoint="0.8,1">
+                        <GradientStop Color="#509DEEFF" Offset="0"/>
+                        <GradientStop Color="#09FFFFFF" Offset="0.38"/>
+                        <GradientStop Color="#00393889" Offset="0.64"/>
+                        <GradientStop Color="#393AA8CF" Offset="1"/>
+                    </LinearGradientBrush>
+                </Ellipse.Fill>
+            </Ellipse>
             <!-- نقش هندسی شمسه هشت‌پر بسیار ظریف در پس‌زمینه -->
             <Canvas Canvas.Left="80" Canvas.Top="80" Width="200" Height="200" IsHitTestVisible="False" Opacity="0.14">
                 <Rectangle Canvas.Left="32" Canvas.Top="32" Width="136" Height="136" Stroke="#FFE5B85B" StrokeThickness="1.4"/>

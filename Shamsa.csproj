@@ -11,7 +11,7 @@
     <AssemblyName>Shamsa</AssemblyName>
     <RootNamespace>Shamsa</RootNamespace>
     <ApplicationIcon>Assets\Shamsa.ico</ApplicationIcon>
-    <Version>3.13.0</Version>
+    <Version>3.14.0</Version>
     <Authors>Negarkhaneh Contributors</Authors>
     <Product>نگارخانه (Negarkhaneh)</Product>
     <Description>نگارخانه (Negarkhaneh) — شخصی‌سازی کامل ویندوز، محیط دسکتاپ، ضبط صفحه، استودیوی پوشه و پیش‌نمایش هوشمند فایل‌ها</Description>
@@ -47,6 +47,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="QRCoder" Version="1.6.0" />
     <PackageReference Include="LibVLCSharp.WPF" Version="3.9.0" />
     <!-- LibVLCSharp's windows10 asset drags in the WinUI Windows App SDK (bootstrapper, MSIX targets).
          Shamsa is plain WPF, so keep the dependency node but consume none of its assets. -->
