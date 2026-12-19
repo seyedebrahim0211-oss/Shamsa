@@ -74,7 +74,11 @@ internal static partial class QuickPanel
     }
     public static void Open()
     {
-        if(window!=null){window.WindowState=WindowState.Normal; window.Activate();return;}
+        pill?.Close();
+        if(window!=null){
+            if(!window.IsVisible)window.Show();
+            window.WindowState=WindowState.Normal; window.Activate();return;
+        }
         var work=SystemParameters.WorkArea;
         var panel=new Window { Title="نگارخانه · پنل سریع",Width=Math.Min(740,work.Width),Height=Math.Min(645,work.Height),
             Background=Night,Foreground=Brushes.White,FlowDirection=FlowDirection.RightToLeft,WindowStartupLocation=WindowStartupLocation.CenterScreen };
@@ -83,7 +87,7 @@ internal static partial class QuickPanel
         var dock=new DockPanel {Margin=new Thickness(14)};
         var header=Row(Btn("خانه",()=>Page(Home)),Btn("برنامه‌ریز",()=>Page(Agenda)),Btn("موسیقی",()=>Page(Music)),
             Btn("دستیار",()=>Page(Assistant)),Btn("ابزارها",()=>Page(Tools)),Btn("پنجره‌ها",()=>Page(Stage)),
-            Btn("نمای عریض",()=>{panel.Width=Math.Min(panel.Width>800?740:1060,work.Width);panel.Left=work.Left+(work.Width-panel.Width)/2;}));
+            Btn("ناچ",Compact),Btn("نمای عریض",()=>{panel.Width=Math.Min(panel.Width>800?740:1060,work.Width);panel.Left=work.Left+(work.Width-panel.Width)/2;}));
         DockPanel.SetDock(header,Dock.Top);dock.Children.Add(header);
         message.Foreground=Aqua;
         DockPanel.SetDock(message,Dock.Bottom);dock.Children.Add(message);
@@ -112,7 +116,9 @@ internal static partial class QuickPanel
                 message.Text=VoiceActions.Execute(m);
         });
         var voice=VoiceModule.HoldButton(()=>DesktopSettingsStore.Current,s=>message.Text=s);
-        var next=Shamsa.Desktop.Smart.Modes.PrayerClock.Next(DesktopSettingsStore.Current.Widgets);
+        var day=Label("");
+        Live(day,()=>day.Text=VoiceIntents.PersianDate(DateTime.Now)+PrayerLine(
+            Shamsa.Desktop.Smart.Modes.PrayerClock.Next(DesktopSettingsStore.Current.Widgets)),30);
         var start=Row(Btn("شروع و جستجو",()=>Launch(false)),Btn("قفسه",()=>Shelf?.Invoke()),Btn("کلیپ‌بورد",()=>Launch(true)),
             Btn("کنترل‌سنتر",()=>{if(DesktopFeature.Find("controlcenter")?.IsRunning==true)DesktopEvents.RequestControlCenter();else DesktopFeature.ShowStudio("controlcenter");}),
             Btn("ویجت‌ها",()=>DesktopFeature.ShowStudio("widgets")),Btn("استندبای",Standby));
@@ -121,9 +127,46 @@ internal static partial class QuickPanel
         foreach(var tile in new[]{Card(WidgetViews.Build(weather,DesktopSettingsStore.Current)),
             Card(Label("امروز",17),Mini("tasks"),Mini("water")),Card(Mini("music"))})
         {tile.Width=302; tiles.Children.Add(tile);}
-        return Stack(Card(stats,Label(VoiceIntents.PersianDate(DateTime.Now)+"   ·   "+Shamsa.Desktop.Smart.Modes.PrayerClock.Duration(next.Remaining)+" تا اذان "+Shamsa.Desktop.Notifications.PrayerBar.Short(next.Name)),start),
+        return Stack(Card(stats,day,start),
             Card(Label("فرمان فارسی  ·  مثلاً «صدا روی پنجاه»"),command,Row(run,voice,Btn("ارسال به گوشی",PhoneWindow.Pick),Btn("دریافت از گوشی",()=>new PhoneWindow([]).Show()))),tiles);
     }
+    internal static string PrayerLine(Shamsa.Desktop.Smart.Modes.PrayerClock.NextAzan? next) =>
+        next == null ? "" : "   ·   "+Shamsa.Desktop.Smart.Modes.PrayerClock.Duration(next.Remaining)+
+            " تا اذان "+Shamsa.Desktop.Notifications.PrayerBar.Short(next.Name);
+
+    static Window? pill;
+    static void Compact()
+    {
+        if(pill is { IsVisible:true }) {pill.Activate();return;}
+        var work=SystemParameters.WorkArea;
+        var line=Label("",13);
+        line.TextWrapping=TextWrapping.NoWrap;line.TextTrimming=TextTrimming.CharacterEllipsis;
+        line.MaxWidth=240;line.VerticalAlignment=VerticalAlignment.Center;
+        var compact=new Window { Title="ناچ نگارخانه",WindowStyle=WindowStyle.None,ResizeMode=ResizeMode.NoResize,
+            AllowsTransparency=true,Background=Brushes.Transparent,ShowInTaskbar=false,Topmost=true,
+            Width=358,Height=54,Left=work.Left+(work.Width-358)/2,Top=work.Top+3,FlowDirection=FlowDirection.RightToLeft };
+        pill=compact;
+        Live(line,()=>{
+            var remaining=focus-DateTime.UtcNow;
+            var count=Data.Tasks.Count(t=>!t.Done && (t.At==null || t.At.Value.Date<=DateTime.Today));
+            line.Text=DateTime.Now.ToString("HH:mm")+"   ·   "+(remaining.HasValue?
+                (resting?"استراحت ":"تمرکز ")+remaining.Value.ToString(@"mm\:ss"):
+                count+" کار   ·   "+Glasses+" لیوان");
+        });
+        var open=Btn("باز",Open);
+        var close=Btn("×",compact.Close);
+        var row=new DockPanel {LastChildFill=true};
+        DockPanel.SetDock(close,Dock.Left);row.Children.Add(close);
+        DockPanel.SetDock(open,Dock.Right);row.Children.Add(open);row.Children.Add(line);
+        line.ToolTip="برای جابه‌جایی بکشید. برای باز کردن دوبار کلیک کنید.";
+        line.MouseLeftButtonDown+=(_,eventArgs)=>{if(eventArgs.ClickCount==2)Open();else if(System.Windows.Input.Mouse.LeftButton==System.Windows.Input.MouseButtonState.Pressed)compact.DragMove();};
+        compact.Content=new Border {CornerRadius=new CornerRadius(25),BorderBrush=Aqua,BorderThickness=new Thickness(1),
+            Background=Night,Padding=new Thickness(10,4,10,4),Child=row};
+        compact.Closed+=(_,_)=>pill=null;
+        compact.Show();
+        window?.Close();
+    }
+
     static void Launch(bool clipboard)
     {
         if(LauncherModule.Instance is { IsRunning:true } launch)launch.Show(clipboard);

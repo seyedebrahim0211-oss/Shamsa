@@ -6,6 +6,9 @@ using Xunit;
 namespace Shamsa.Tests;
 public class QuickTests
 {
+    [Fact]
+    public void PanelCanOpenWithoutAnAzan() => Assert.Equal("",QuickPanel.PrayerLine(null));
+
     [Theory]
     [InlineData("172.15.255.255",false)]
     [InlineData("172.16.0.1",true)]
