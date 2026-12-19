@@ -194,7 +194,7 @@ public partial class DonutMenuWindow : Window
 
         var dip = ScreenHelper.PixelsToDip(this, cursorPx);
         var area = ScreenHelper.WorkAreaDipAt(this, cursorPx);
-        var pos = ScreenHelper.Clamp(new Point(dip.X - Width / 2, dip.Y - Height / 2), new Size(Width, Height), area);
+        var pos = ScreenHelper.Clamp(new Point(dip.X - Width / 2, dip.Y - RingCenter), new Size(Width, Height), area);
         Left = pos.X;
         Top = pos.Y;
 
@@ -226,10 +226,42 @@ public partial class DonutMenuWindow : Window
 
     // ------------------------------------------------------------------ building the ring
 
+    private void ChooseTab(object sender)
+    {
+        if (IsShowingProgress || _isFlipping || sender is not Border { Tag: string tab }) return;
+        Navigate(() => {
+            _submenus.Clear();
+            _operations = tab == "ops";
+            _showTools = tab == "tools" && _tools.Items.Count > 0;
+        });
+    }
+
+    private void SelectTab(object sender, MouseButtonEventArgs e)
+    {
+        if (IsInteractiveClickMode) ChooseTab(sender);
+    }
+
+    private void DragTab(object sender, DragEventArgs e)
+    {
+        if (_currentFiles == null && GetFiles(e) is { Length: > 0 } paths)
+        {
+            _currentFiles = paths;
+            RebuildFaces();
+            SetCenterCount(ToFa(paths.Length) + " فایل");
+        }
+        if (_currentFiles != null) ChooseTab(sender);
+        e.Effects = DragDropEffects.None;
+        e.Handled = true;
+    }
+
     private void ApplyFace()
     {
         var face = CurrentFace;
         CenterTitle.Text = face.Title;
+        OpsTab.Background = _operations ? SliceHoverBg : Brushes.Transparent;
+        ToolsTab.Background = _showTools && !_operations ? SliceHoverBg : Brushes.Transparent;
+        ToolsTab.Opacity = _tools.Items.Count > 0 ? 1 : .45;
+        MainTab.Background = !_operations && !_showTools ? SliceHoverBg : Brushes.Transparent;
         SetDefaultHint();
 
         SliceLayer.Children.Clear();
@@ -882,11 +914,7 @@ public partial class DonutMenuWindow : Window
         if (IsInteractiveClickMode && !IsShowingProgress && !e.IsRepeat && key is Key.LeftAlt or Key.RightAlt or Key.LeftCtrl or Key.RightCtrl or Key.LeftShift or Key.RightShift)
         {
             e.Handled = true;
-            Navigate(() => {
-                _submenus.Clear();
-                _operations = key is Key.LeftAlt or Key.RightAlt;
-                _showTools = key is Key.LeftCtrl or Key.RightCtrl;
-            });
+            ChooseTab(key is Key.LeftAlt or Key.RightAlt ? OpsTab : key is Key.LeftCtrl or Key.RightCtrl ? ToolsTab : MainTab);
             return;
         }
         if (e.Key == Key.Escape)

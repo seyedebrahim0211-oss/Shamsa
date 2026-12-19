@@ -12,7 +12,7 @@
         FontFamily="{StaticResource UiFont}"
         TextOptions.TextFormattingMode="Display"
         TextOptions.TextRenderingMode="ClearType"
-        Width="360" Height="360"
+        Width="360" Height="406"
         AllowDrop="True"
         DragEnter="Window_DragEnter"
         DragOver="Window_DragOver"
@@ -71,13 +71,13 @@
     </Window.Resources>
 
     <!-- بدون BitmapCache تا متون فارسی و انگلیسی با وضوح کامل ClearType رندر شوند -->
-    <Canvas x:Name="Root" RenderTransformOrigin="0.5,0.5" Width="360" Height="360">
+    <Canvas x:Name="Root" RenderTransformOrigin="0.5,0.44335" Width="360" Height="406">
         <Canvas.RenderTransform>
             <ScaleTransform x:Name="RootScale" ScaleX="1" ScaleY="1"/>
         </Canvas.RenderTransform>
 
         <!-- لایه منوی حلقه‌ای نگارخانه -->
-        <Canvas x:Name="MenuLayer" Width="360" Height="360">
+        <Canvas x:Name="MenuLayer" Width="360" Height="406">
             <!-- حلقه پس‌زمینه لاجوردی با حاشیه طلایی (خوانا روی هر پس‌زمینه روشن یا تیره) -->
             <Ellipse Canvas.Left="16" Canvas.Top="16" Width="328" Height="328"
                      Fill="{StaticResource DonutBackdropBrush}"
@@ -140,6 +140,20 @@
                     <ScaleTransform x:Name="SliceLayerScale" ScaleX="1" ScaleY="1"/>
                 </Canvas.RenderTransform>
             </Canvas>
+            <Border Canvas.Left="13" Canvas.Top="351" Width="334" Height="46" CornerRadius="21"
+                    BorderBrush="#9BC4E9FF" BorderThickness="1" Background="#EB101E37" Padding="4">
+                <UniformGrid Columns="3" FlowDirection="LeftToRight">
+                    <Border x:Name="OpsTab" Tag="ops" CornerRadius="17" Cursor="Hand" MouseLeftButtonUp="SelectTab" DragEnter="DragTab" AllowDrop="True">
+                        <TextBlock Text="Alt   عملیات" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="13"/>
+                    </Border>
+                    <Border x:Name="ToolsTab" Tag="tools" CornerRadius="17" Cursor="Hand" MouseLeftButtonUp="SelectTab" DragEnter="DragTab" AllowDrop="True">
+                        <TextBlock Text="Ctrl   ابزارها" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="13"/>
+                    </Border>
+                    <Border x:Name="MainTab" Tag="main" CornerRadius="17" Cursor="Hand" MouseLeftButtonUp="SelectTab" DragEnter="DragTab" AllowDrop="True">
+                        <TextBlock Text="Shift   اصلی" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="13"/>
+                    </Border>
+                </UniformGrid>
+            </Border>
         </Canvas>
 
         <!-- حلقه پیشرفت زنده بزرگ و خوانا (136×136) دقیقاً روی نقطه رها کردن فایل -->
