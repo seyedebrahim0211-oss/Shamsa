@@ -1,3 +1,4 @@
+using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
@@ -35,7 +36,7 @@ public class NearbyTransferTests
     public async Task LocalSendClientCanUploadAfterApproval()
     {
         var dir = Path.Combine(Path.GetTempPath(), "negar-transfer-" + Guid.NewGuid().ToString("N")[..8]);
-        AppPaths.DataDir = Path.Combine(dir, "data");
+        // Certificate passed in, so nothing is written to the shared data folder.
         TransferNode.BindAddress = IPAddress.Loopback;
         await using var node = new TransferNode(47517, 47518, TransferNode.Identity.Create());
         await node.StartAsync();
