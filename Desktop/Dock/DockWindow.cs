@@ -84,8 +84,10 @@ internal sealed class DockWindow : Window
     private double PlateThickness => BaseSize + Pad * 2;
     private double StripThickness => EdgeMargin + PlateThickness + BaseSize * (Mag - 1) + LabelSpace;
 
-    public DockWindow(DesktopSettings settings, bool preview)
+    private readonly string? _fixedDisplay;
+    public DockWindow(DesktopSettings settings, bool preview, string? fixedDisplay = null)
     {
+        _fixedDisplay = fixedDisplay;
         _s = settings;
         _preview = preview;
         Title = "داک نگارخانه";
@@ -153,6 +155,7 @@ internal sealed class DockWindow : Window
 
     public void ApplySettings(DesktopSettings s)
     {
+        if (_fixedDisplay != null && s.DisplayDevice != _fixedDisplay) { s = s.Clone(); s.DisplayDevice = _fixedDisplay; }
         bool resetSlide = Edge != DesktopBarLayout.DockEdge(s) || s.Dock.AutoHide != _s.Dock.AutoHide;
         _s = s;
         var appearance = DesktopBarLayout.DockAppearanceKey(s);
@@ -949,6 +952,7 @@ internal sealed class DockWindow : Window
                     () => { foreach (var w in wins) ShellInterop.RequestClose(w.Hwnd); });
             menu.AddSeparator();
         }
+        menu.AddItem("", "پنل سریع نگارخانه", Shamsa.Views.QuickPanel.Open);
         menu.AddItem("", "تنظیمات داک", () => DesktopEvents.RequestStudio("dock"));
         menu.Open(anchor, MenuPlacement());
     }

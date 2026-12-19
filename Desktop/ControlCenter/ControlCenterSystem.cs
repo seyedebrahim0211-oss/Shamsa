@@ -222,6 +222,18 @@ internal static class ControlCenterSystem
         catch { return new MediaInfo(false, "", "", false); }
     }
 
+    public static TimeSpan Position()
+    {
+        try {
+            var session = _media?.GetCurrentSession();
+            var t = session?.GetTimelineProperties();
+            if(t == null) return TimeSpan.Zero;
+            var info = session!.GetPlaybackInfo();
+            return t.Position + (info.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing
+                ? (DateTimeOffset.UtcNow - t.LastUpdatedTime) * (info.PlaybackRate ?? 1) : TimeSpan.Zero);
+        } catch { return TimeSpan.Zero; }
+    }
+
     public static async Task MediaCommandAsync(string cmd)
     {
         try

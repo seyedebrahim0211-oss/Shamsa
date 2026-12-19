@@ -85,6 +85,11 @@ public static class WidgetsStudioPage
         general.Children.Add(StudioUi.Muted("ویجت‌ها پشت پنجره‌ها و روی تصویر زمینه می‌نشینند. با کشیدن جابه‌جا و با گوشه پایین اندازه‌شان را عوض کن؛ کلیک‌راست برای رنگ، قفل و حذف."));
         general.Children.Add(StudioUi.Toggle("نمایش ویجت‌ها", w.Enabled, v => w.Enabled = v, changed));
         general.Children.Add(StudioUi.Toggle("قفل موقعیت همه ویجت‌ها", w.LockPositions, v => w.LockPositions = v, changed));
+        var surfaces = new ComboBox { ItemsSource = new[] { "هماهنگ با تم", "تخت", "شیشهٔ تیره", "شیشهٔ مایع" },
+            SelectedIndex = w.Surface switch { "flat"=>1, "dark"=>2, "liquid"=>3, _=>0 }, Margin = new Thickness(0,6,0,6) };
+        surfaces.SelectionChanged += (_,_) => { w.Surface = surfaces.SelectedIndex switch { 1=>"flat", 2=>"dark", 3=>"liquid", _=>"theme" }; changed(); };
+        general.Children.Add(StudioUi.Muted("ظاهر ویجت‌ها"));
+        general.Children.Add(surfaces);
         root.Children.Add(StudioUi.Card(general));
 
         // ---- add

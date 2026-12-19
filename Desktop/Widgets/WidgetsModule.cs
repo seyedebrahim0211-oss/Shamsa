@@ -137,7 +137,7 @@ internal sealed class WidgetWindow : DesktopLevelWindow
 
     public void UpdateFrom(WidgetPlacement p, DesktopSettings s)
     {
-        bool appearance = p.Kind != _p.Kind || p.ColorHex != _p.ColorHex ||
+        bool appearance = s.Widgets.Surface != _s.Widgets.Surface || p.Kind != _p.Kind || p.ColorHex != _p.ColorHex ||
             s.Theme.GlassOpacity != _s.Theme.GlassOpacity || s.Theme.CornerRadius != _s.Theme.CornerRadius ||
             s.Theme.ShowBorders != _s.Theme.ShowBorders || s.Theme.AccentHex != _s.Theme.AccentHex ||
             s.Theme.GlassTintHex != _s.Theme.GlassTintHex;
@@ -160,7 +160,15 @@ internal sealed class WidgetWindow : DesktopLevelWindow
     /// <summary>The glass frame around a widget's content (also used by previews).</summary>
     public static Border Frame(FrameworkElement content, WidgetPlacement p, DesktopSettings s)
     {
-        Brush bg = DesktopTheme.GlassBrush(s);
+        Brush bg = s.Widgets.Surface switch {
+            "flat" => new SolidColorBrush(Color.FromRgb(25,39,62)),
+            "dark" => new SolidColorBrush(Color.FromArgb(202,8,17,34)),
+            "liquid" => new LinearGradientBrush(new GradientStopCollection {
+                new(Color.FromArgb(206,66,117,148),0), new(Color.FromArgb(175,19,40,70),.37),
+                new(Color.FromArgb(191,18,26,54),.7), new(Color.FromArgb(184,40,99,113),1)
+            },55),
+            _ => DesktopTheme.GlassBrush(s)
+        };
         Brush fg = DesktopTheme.TextBrush;
         if (!string.IsNullOrEmpty(p.ColorHex))
         {

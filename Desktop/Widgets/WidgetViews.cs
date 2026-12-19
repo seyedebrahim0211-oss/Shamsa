@@ -19,6 +19,8 @@ public static class WidgetViews
         ("world", "ساعت جهانی", ""),
         ("poster", "ساعت دیواری فارسی", ""),
         ("clock", "ساعت", ""),
+        ("tasks", "کارهای من", "✓"), ("water", "نوشیدن آب", "◉"),
+        ("battery", "باتری", "ϟ"), ("music", "موسیقی", "♫"), ("gallery", "گالری عکس", "▣"),
         ("poem", "شعر روز", "\uE736"),
     };
 
@@ -82,6 +84,7 @@ public static class WidgetViews
         "poster" => new PosterClock(s),
         "clock" => new ClockWidget(s.Widgets),
         "world" => new WorldClock(s.Widgets),
+        "tasks" or "water" or "battery" or "music" or "gallery" => Shamsa.Views.QuickPanel.Mini(p.Kind),
         "poem" => new PoemOfDay.PoemWidget(s),
         _ => Text("ویجت ناشناخته"),
     };

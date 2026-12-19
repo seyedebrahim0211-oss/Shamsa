@@ -47,6 +47,7 @@ public sealed class TopBarSettings
 
 public sealed class DockSettings
 {
+    public bool EveryDisplay { get; set; }
     public bool Enabled { get; set; } = true;
     public string Position { get; set; } = "Bottom";     // Bottom | Left | Right | Top
     public int IconSize { get; set; } = 48;              // 32..80
@@ -272,6 +273,7 @@ public sealed class WidgetPlacement
 
 public sealed class WidgetsSettings
 {
+    public string Surface { get; set; } = "theme";
     public bool Enabled { get; set; } = false;
     public List<WidgetPlacement> Items { get; set; } = new();
     public string? EyvanFile { get; set; }

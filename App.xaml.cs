@@ -139,6 +139,8 @@ public partial class App : Application
         SetupTrayIcon();
         ApplySettings();
         InitializeFeatures();
+        QuickPanel.Shelf = () => _shelfWindow?.ShowShelf();
+        QuickPanel.StartReminders();
 
         // ۳۵ میلی‌ثانیه هنگام فعالیت موس/کیبورد برای واکنش آنی؛ پس از ۲ ثانیه سکون به ۱۱۰ میلی‌ثانیه می‌رود
         // (تأخیر پیش‌نمایش از لحظه توقف موس شمرده می‌شود و اولین حرکت دوباره حالت سریع را برمی‌گرداند).
@@ -461,6 +463,7 @@ public partial class App : Application
         var menu = new Forms.ContextMenuStrip { RightToLeft = Forms.RightToLeft.Yes, ShowCheckMargin = true };
         var open = new Forms.ToolStripMenuItem("🖼 باز کردن نگارخانه", null, (_, _) => OpenHub("home")) { Font = new System.Drawing.Font(menu.Font, System.Drawing.FontStyle.Bold) };
         menu.Items.Add(open);
+        menu.Items.Add("پنل سریع نگارخانه", null, (_, _) => QuickPanel.Open());
         menu.Items.Add("🧺 قفسه موقت (Drop Shelf)", null, (_, _) => _shelfWindow?.ShowShelf());
         menu.Items.Add("🔄 مبدل فایل", null, (_, _) => OpenHub("files.convert"));
         menu.Items.Add("🗂 مرتب‌سازی Downloads الان", null, (_, _) => OrganizeDownloadsNow());

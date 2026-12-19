@@ -491,6 +491,7 @@ public sealed class DesktopStudioView : UserControl
         PreviewButton("dock");
         var c = Card("رفتار");
         c.Children.Add(Toggle("نمایش داک", null, d.Enabled, v => d.Enabled = v));
+        c.Children.Add(Toggle("داک روی همهٔ نمایشگرها", "فهرست برنامه‌ها در همهٔ نمایشگرها مشترک است", d.EveryDisplay, v => d.EveryDisplay = v));
         c.Children.Add(Labeled("محل", Combo(new[] { ("Bottom", "پایین"), ("Left", "چپ"), ("Right", "راست"), ("Top", "بالا") }, d.Position, v => d.Position = v)));
         c.Children.Add(Muted("اگر داک و نوار وضعیت روی یک لبه باشند، داک خودکار به لبهٔ مقابل می‌رود."));
         c.Children.Add(SliderRow("اندازه آیکون", 32, 80, d.IconSize, "{0}px", v => d.IconSize = v));
