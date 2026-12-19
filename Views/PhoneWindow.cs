@@ -1,101 +1,1105 @@
 using System.Net;
+using System.Net.Http;
+using System.Net.NetworkInformation;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
+using System.Windows.Shapes;
 using System.Windows.Threading;
 using QRCoder;
 using Shamsa.Services;
+using Shamsa.Services.Transfer;
 
 namespace Shamsa.Views;
 
+/// <summary>
+/// «انتقال نزدیک»: LocalSend-style send/receive between this PC and phones on the same Wi-Fi.
+/// Phones with the LocalSend app see the PC by name; any other phone can use the QR page in its browser.
+/// </summary>
 internal sealed class PhoneWindow : Window
 {
-    readonly ComboBox networks = new() { FlowDirection=FlowDirection.LeftToRight };
-    readonly TextBox url = new() { IsReadOnly=true, FlowDirection=FlowDirection.LeftToRight, TextWrapping=TextWrapping.Wrap };
-    readonly Image qr = new() { Width=230, Height=230, Margin=new Thickness(10) };
-    readonly TextBlock status = new() { TextWrapping=TextWrapping.Wrap };
-    readonly Button begin = new() { Content="ساخت کد اتصال" };
-    readonly DispatcherTimer timer = new() { Interval=TimeSpan.FromMinutes(15) };
-    PhoneSession? session;
-    bool closed;
+    static PhoneWindow? _instance;
 
-    public PhoneWindow(string[] paths)
+    static readonly FontFamily Icons = new("Segoe Fluent Icons, Segoe MDL2 Assets");
+    static readonly Brush Glass = ToolUi.Frozen("#B313213D");
+    static readonly Brush GlassHi = ToolUi.Frozen("#CC1B2D52");
+    static readonly Brush Line = ToolUi.Frozen("#552A3F66");
+    static readonly Brush Dim = ToolUi.Frozen("#C2050A14");
+
+    readonly Grid _pages = new();
+    readonly Grid _overlay = new() { Visibility = Visibility.Collapsed };
+    readonly Border _overlayCard = new();
+    readonly List<(Border Item, FrameworkElement Page)> _nav = [];
+    readonly List<SendEntry> _selection = [];
+    readonly WrapPanel _chips = new();
+    readonly TextBlock _selectionSummary = ToolUi.Label("", 13, ToolUi.Muted);
+    readonly WrapPanel _devices = new();
+    readonly FrameworkElement _devicesEmpty;
+    readonly TextBlock _alias = ToolUi.Label("", 26, ToolUi.Text, FontWeights.Bold);
+    readonly TextBlock _address = ToolUi.Label("", 13, ToolUi.Muted);
+    readonly TextBlock _statusText = ToolUi.Label("در حال آماده‌سازی…", 13, ToolUi.Text);
+    readonly Ellipse _statusDot = new() { Width = 9, Height = 9, Fill = ToolUi.Gold };
+    readonly Image _qr = new() { Width = 132, Height = 132 };
+    readonly TextBlock _link = ToolUi.Label("", 11.5, ToolUi.Muted);
+    readonly TextBlock _folderText = ToolUi.Label("", 12.5, ToolUi.Text);
+    readonly Border _firewallBanner = new() { Visibility = Visibility.Collapsed };
+    readonly TextBlock _scanState = ToolUi.Label("", 12, ToolUi.Muted);
+    readonly DispatcherTimer _tick = new() { Interval = TimeSpan.FromMilliseconds(250) };
+    TransferNode? _node;
+    bool _acquired;
+    TaskCompletionSource<string?>? _pendingAsk;
+    Action? _onTick;
+    bool _closed;
+    CancellationTokenSource? _scan;
+
+    sealed record SendEntry(string Path, string Name, long Size, string? Text = null);
+
+    public static void Open(string[] paths)
     {
-        Title="انتقال محلی نگارخانه";
-        Width=446; Height=680; WindowStartupLocation=WindowStartupLocation.CenterScreen;
-        Background=new SolidColorBrush(Color.FromRgb(14,29,53)); Foreground=Brushes.White;
-        FlowDirection=FlowDirection.RightToLeft;
-        var panel=new StackPanel { Margin=new Thickness(24) };
-        Content=new ScrollViewer { Content=panel, VerticalScrollBarVisibility=ScrollBarVisibility.Auto };
-        bool receive=paths.Length==0;
-        var copy=new Button { Content="کپی لینک" };
-        var done=new Button { Content="پایان انتقال" };
-        panel.Children.Add(new TextBlock { Text=receive?"دریافت از گوشی":"ارسال به گوشی  ·  "+ paths.Length+" فایل",FontSize=23,FontWeight=FontWeights.Bold });
-        panel.Children.Add(new TextBlock { Text="گوشی و رایانه را به یک وای‌فای مطمئن وصل کنید و کد را اسکن کنید. انتقال HTTP رمزگذاری نشده است. هرکس لینک را داشته باشد تا ۱۵ دقیقه یا بستن پنجره دسترسی دارد.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,12,0,10) });
-        panel.Children.Add(networks);
-        panel.Children.Add(begin);
-        panel.Children.Add(qr);
-        panel.Children.Add(url);
-        panel.Children.Add(status);
-        var buttons=new WrapPanel();
-        buttons.Children.Add(copy); buttons.Children.Add(done); panel.Children.Add(buttons);
-        foreach (var b in new[]{begin,copy,done}) { b.Padding=new Thickness(14,6,14,6); b.Margin=new Thickness(3,6,3,6); }
-        done.Click+=(_,_)=>Close();
-        copy.Click+=(_,_)=> { if(url.Text.Length>0) status.Text=ShellActions.TrySetClipboardText(url.Text)?"لینک کپی شد":"کپی نشد"; };
-        timer.Tick+=(_,_)=>Close();
-        Closed+=async (_,_)=>{ closed=true; timer.Stop(); await End(); };
-        async Task End()
-        {
-            var old=session; session=null;
-            if(old!=null) try { await old.DisposeAsync(); } catch(Exception) { status.Text="خطا در توقف ارتباط"; }
-        }
-        async Task Connect()
-        {
-            if(networks.SelectedItem is not IPAddress host || closed) return;
-            begin.IsEnabled=networks.IsEnabled=false;
-            qr.Source=null; url.Clear(); timer.Stop();
-            try
-            {
-                await End();
-                if(closed)return;
-                if(paths.Any(p=>!File.Exists(p))) throw new IOException("فقط فایل موجود را انتخاب کنید. پوشه را ابتدا ZIP کنید.");
-                var next=new PhoneSession(host,paths, receive ? (name,size)=>Dispatcher.InvokeAsync<string?>(()=>
-                {
-                    if(closed || session==null)return null;
-                    var save=new Microsoft.Win32.SaveFileDialog { Title=$"دریافت از گوشی · {size:N0} بایت · نام تازه انتخاب کنید",FileName=name+".download",AddExtension=false };
-                    return save.ShowDialog(this)==true && !File.Exists(save.FileName)?save.FileName:null;
-                }).Task : null);
-                session=next;
-                await next.Start();
-                if(closed)return;
-                using var generator=new QRCodeGenerator();
-                using var data=generator.CreateQrCode(next.Link, QRCodeGenerator.ECCLevel.M);
-                using var code=new PngByteQRCode(data);
-                using var stream=new MemoryStream(code.GetGraphic(8));
-                var bitmap=new BitmapImage();
-                bitmap.BeginInit(); bitmap.CacheOption=BitmapCacheOption.OnLoad; bitmap.StreamSource=stream; bitmap.EndInit();
-                qr.Source=bitmap; url.Text=next.Link;
-                status.Text=receive?"برای دریافت، محل ذخیره را تأیید کنید. پسوند احتیاطی ‎.download را فقط برای فایل مطمئن بردارید.":"تا پایان دانلود این پنجره را باز نگه دارید.";
-                timer.Start();
-            }
-            catch(Exception ex){ await End(); status.Text="اتصال برقرار نشد. "+ex.Message; }
-            finally { begin.IsEnabled=networks.IsEnabled=true; }
-        }
-        begin.Click+=async (_,_)=>await Connect();
-        Loaded+=async (_,_)=>{
-            try {
-                networks.ItemsSource=PhoneSession.Addresses();
-                networks.SelectedIndex=0;
-                if(networks.SelectedItem==null) status.Text="شبکهٔ خصوصی IPv4 پیدا نشد. پس از اتصال دوباره پنجره را باز کنید.";
-                else await Connect();
-            } catch(Exception ex){ status.Text=ex.Message; }
-        };
+        if (_instance == null) { _instance = new PhoneWindow(paths); _instance.Show(); return; }
+        if (_instance.WindowState == WindowState.Minimized) _instance.WindowState = WindowState.Normal;
+        _instance.Activate();
+        if (paths.Length > 0) { _instance.AddPaths(paths); _instance.Go(1); }
     }
 
     public static void Pick()
     {
-        var open=new Microsoft.Win32.OpenFileDialog { Multiselect=true };
-        if(open.ShowDialog()==true)new PhoneWindow(open.FileNames).Show();
+        var open = new Microsoft.Win32.OpenFileDialog { Multiselect = true, Title = "انتخاب فایل برای ارسال به گوشی" };
+        if (open.ShowDialog() == true) Open(open.FileNames);
     }
+
+    PhoneWindow(string[] paths)
+    {
+        Title = "انتقال نزدیک — نگارخانه";
+        Width = 1000; Height = 690; MinWidth = 820; MinHeight = 600;
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        ToolUi.Style(this);
+        AllowDrop = true;
+
+        var root = new Grid();
+        root.Background = new LinearGradientBrush(Color.FromRgb(9, 17, 34), Color.FromRgb(14, 30, 58), 60);
+        root.Children.Add(Glow(Color.FromArgb(70, 20, 184, 166), 520, HorizontalAlignment.Left, VerticalAlignment.Top, new Thickness(-160, -200, 0, 0)));
+        root.Children.Add(Glow(Color.FromArgb(40, 229, 184, 91), 460, HorizontalAlignment.Right, VerticalAlignment.Bottom, new Thickness(0, 0, -140, -180)));
+
+        var layout = new Grid();
+        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(96) });
+        layout.ColumnDefinitions.Add(new ColumnDefinition());
+        root.Children.Add(layout);
+
+        _devicesEmpty = BuildDevicesEmpty();
+        var receive = BuildReceive();
+        var send = BuildSend();
+        var settings = BuildSettings();
+        foreach (var p in new[] { receive, send, settings }) { p.Visibility = Visibility.Collapsed; _pages.Children.Add(p); }
+
+        var rail = BuildRail([("دریافت", "\uE896", receive), ("ارسال", "\uE724", send), ("تنظیمات", "\uE713", settings)]);
+        layout.Children.Add(rail);
+
+        var content = new DockPanel { Margin = new Thickness(26, 20, 26, 20) };
+        BuildFirewallBanner();
+        DockPanel.SetDock(_firewallBanner, Dock.Top);
+        content.Children.Add(_firewallBanner);
+        content.Children.Add(_pages);
+        Grid.SetColumn(content, 1);
+        layout.Children.Add(content);
+
+        _overlay.Background = Dim;
+        _overlayCard.HorizontalAlignment = HorizontalAlignment.Center;
+        _overlayCard.VerticalAlignment = VerticalAlignment.Center;
+        _overlay.Children.Add(_overlayCard);
+        root.Children.Add(_overlay);
+        Content = root;
+
+        AddPaths(paths);
+        Go(paths.Length > 0 ? 1 : 0);
+
+        Drop += (_, e) => { if (e.Data.GetData(DataFormats.FileDrop) is string[] dropped) { AddPaths(dropped); Go(1); } };
+        DragOver += (_, e) => { e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; };
+        _tick.Tick += (_, _) => _onTick?.Invoke();
+        Loaded += async (_, _) => await StartAsync();
+        Closed += (_, _) => Shutdown();
+        NetworkChange.NetworkAddressChanged += OnNetworkChanged;
+    }
+
+    // ================================================================== lifecycle
+
+    async Task StartAsync()
+    {
+        TransferHub.Ask = AskAsync;
+        TransferHub.ShowText = ShowText;
+        try
+        {
+            _acquired = true;
+            _node = await TransferHub.AcquireAsync();
+            if (_closed) return;
+            _node.PeersChanged += OnPeersChanged;
+            _node.Receiver.SessionStarted += OnIncomingStarted;
+            _node.WebFiles = _selection.Where(s => s.Text == null).Select(s => s.Path).ToArray();
+            RefreshIdentity();
+            RenderDevices();
+            _node.Refresh();
+            _ = Task.Run(() => !TransferFirewall.RuleExists()).ContinueWith(t =>
+            {
+                if (t.Result && !_closed) Dispatcher.BeginInvoke(() => _firewallBanner.Visibility = Visibility.Visible);
+            }, TaskScheduler.Default);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("Transfer window start: " + ex);
+            SetStatus(false, "راه‌اندازی انتقال ممکن نشد: " + ex.Message);
+        }
+    }
+
+    void Shutdown()
+    {
+        _closed = true;
+        _instance = null;
+        _tick.Stop();
+        _scan?.Cancel();
+        NetworkChange.NetworkAddressChanged -= OnNetworkChanged;
+        if (TransferHub.Ask == AskAsync) TransferHub.Ask = null;
+        if (TransferHub.ShowText == ShowText) TransferHub.ShowText = null;
+        _pendingAsk?.TrySetResult(null);
+        if (_node != null)
+        {
+            _node.PeersChanged -= OnPeersChanged;
+            _node.Receiver.SessionStarted -= OnIncomingStarted;
+            _node.WebFiles = [];
+        }
+        if (_acquired) TransferHub.Release();
+    }
+
+    void OnNetworkChanged(object? sender, EventArgs e) => Dispatcher.BeginInvoke(() => { if (!_closed) { RefreshIdentity(); _node?.Refresh(); } });
+    void OnPeersChanged() => Dispatcher.BeginInvoke(RenderDevices);
+    void OnIncomingStarted(TransferSession s) => Dispatcher.BeginInvoke(() => ShowProgress(s, null));
+
+    void RefreshIdentity()
+    {
+        _alias.Text = TransferSettings.Current.Alias;
+        _folderText.Text = TransferSettings.Current.SaveFolder;
+        var ip = PhoneSession.Addresses().FirstOrDefault();
+        if (_node == null) return;
+        if (ip == null)
+        {
+            SetStatus(false, "به وای‌فای یا شبکهٔ خانگی وصل نیستید");
+            _address.Text = "";
+            _qr.Source = null; _link.Text = "";
+            return;
+        }
+        _address.Text = $"{ip}  ·  #{ip.GetAddressBytes()[3]}";
+        SetStatus(true, "آمادهٔ دریافت — در LocalSend گوشی همین نام را لمس کنید");
+        var link = _node.WebLink(ip)!;
+        _link.Text = FileKinds.Ltr(link);
+        _qr.Source = Qr(link);
+    }
+
+    void SetStatus(bool ok, string text)
+    {
+        _statusText.Text = text;
+        _statusDot.Fill = ok ? ToolUi.Success : ToolUi.Danger;
+    }
+
+    // ================================================================== rail + navigation
+
+    FrameworkElement BuildRail((string Text, string Glyph, FrameworkElement Page)[] items)
+    {
+        var stack = new StackPanel { Margin = new Thickness(0, 18, 0, 0) };
+        var logo = new Border
+        {
+            Width = 52, Height = 52, CornerRadius = new CornerRadius(17), Margin = new Thickness(0, 0, 0, 26),
+            Background = new LinearGradientBrush(Color.FromRgb(20, 184, 166), Color.FromRgb(14, 116, 144), 45),
+            Child = Glyph("\uE8EA", 24, Brushes.White),
+            Effect = new System.Windows.Media.Effects.DropShadowEffect { Color = Color.FromRgb(20, 184, 166), BlurRadius = 22, ShadowDepth = 0, Opacity = 0.55 }
+        };
+        stack.Children.Add(logo);
+        for (int i = 0; i < items.Length; i++)
+        {
+            int index = i;
+            var inner = new StackPanel();
+            inner.Children.Add(Glyph(items[i].Glyph, 20, ToolUi.Text));
+            var label = ToolUi.Label(items[i].Text, 12, ToolUi.Text);
+            label.HorizontalAlignment = HorizontalAlignment.Center;
+            label.Margin = new Thickness(0, 5, 0, 0);
+            inner.Children.Add(label);
+            var item = new Border
+            {
+                Width = 74, Padding = new Thickness(0, 10, 0, 9), Margin = new Thickness(0, 0, 0, 8),
+                CornerRadius = new CornerRadius(16), Cursor = Cursors.Hand, Background = Brushes.Transparent, Child = inner
+            };
+            item.MouseLeftButtonUp += (_, _) => Go(index);
+            item.MouseEnter += (_, _) => { if (item.Tag is not true) item.Background = ToolUi.Frozen("#331B2D52"); };
+            item.MouseLeave += (_, _) => { if (item.Tag is not true) item.Background = Brushes.Transparent; };
+            _nav.Add((item, items[i].Page));
+            stack.Children.Add(item);
+        }
+        return new Border
+        {
+            Background = ToolUi.Frozen("#800B1426"), BorderBrush = Line, BorderThickness = new Thickness(0, 0, 1, 0),
+            Child = stack
+        };
+    }
+
+    void Go(int index)
+    {
+        for (int i = 0; i < _nav.Count; i++)
+        {
+            bool on = i == index;
+            var (item, page) = _nav[i];
+            item.Tag = on;
+            item.Background = on ? new LinearGradientBrush(Color.FromArgb(230, 20, 184, 166), Color.FromArgb(230, 13, 148, 136), 90) : Brushes.Transparent;
+            if (on && page.Visibility != Visibility.Visible)
+            {
+                page.Visibility = Visibility.Visible;
+                Appear(page, 10);
+            }
+            else if (!on) page.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    // ================================================================== receive page
+
+    FrameworkElement BuildReceive()
+    {
+        var page = new DockPanel();
+
+        var bottom = new Grid { Margin = new Thickness(0, 18, 0, 0) };
+        bottom.ColumnDefinitions.Add(new ColumnDefinition());
+        bottom.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
+        bottom.ColumnDefinitions.Add(new ColumnDefinition());
+
+        var steps = new StackPanel();
+        steps.Children.Add(CardTitle("\uE8EA", "با اپ LocalSend"));
+        foreach (var (n, t) in new[] { ("۱", "LocalSend را روی گوشی باز کنید (رایگان، اندروید و آیفون)."), ("۲", "فایل‌ها را انتخاب کنید و «ارسال» را بزنید."), ("۳", "نام این رایانه را از «دستگاه‌های نزدیک» لمس کنید.") })
+            steps.Children.Add(Step(n, t));
+        var get = Ghost("دریافت اپ LocalSend", (_, _) => ShellActions.OpenPath("https://localsend.org/fa/download"));
+        get.HorizontalAlignment = HorizontalAlignment.Left;
+        get.Margin = new Thickness(0, 10, 0, 0);
+        steps.Children.Add(get);
+        var stepsCard = Card(steps);
+        bottom.Children.Add(stepsCard);
+
+        var web = new Grid();
+        web.ColumnDefinitions.Add(new ColumnDefinition());
+        web.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var webText = new StackPanel { Margin = new Thickness(0, 0, 0, 0) };
+        webText.Children.Add(CardTitle("\uE774", "بدون نصب برنامه"));
+        webText.Children.Add(ToolUi.Label("دوربین گوشی را روی کد بگیرید. در مرورگر می‌توانید فایل بفرستید یا فایل‌های انتخاب‌شده را دانلود کنید.", 12.5, ToolUi.Muted));
+        _link.Margin = new Thickness(0, 8, 0, 0);
+        _link.FlowDirection = FlowDirection.LeftToRight;
+        _link.TextAlignment = TextAlignment.Right;
+        webText.Children.Add(_link);
+        var copy = Ghost("کپی لینک", (_, _) => { if (_node?.WebLink() is { } l) ShellActions.TrySetClipboardText(l); });
+        copy.HorizontalAlignment = HorizontalAlignment.Left;
+        copy.Margin = new Thickness(0, 10, 0, 0);
+        webText.Children.Add(copy);
+        web.Children.Add(webText);
+        var qrFrame = new Border { Background = Brushes.White, CornerRadius = new CornerRadius(14), Padding = new Thickness(7), Margin = new Thickness(14, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, Child = _qr };
+        Grid.SetColumn(qrFrame, 1);
+        web.Children.Add(qrFrame);
+        var webCard = Card(web);
+        Grid.SetColumn(webCard, 2);
+        bottom.Children.Add(webCard);
+
+        var folder = new DockPanel { Margin = new Thickness(0, 14, 0, 0) };
+        var folderIcon = Glyph("\uE8B7", 15, ToolUi.Gold);
+        folderIcon.Margin = new Thickness(0, 0, 0, 0);
+        var folderLabel = new StackPanel { Orientation = Orientation.Horizontal };
+        folderLabel.Children.Add(folderIcon);
+        folderLabel.Children.Add(new TextBlock { Text = "  ذخیره در:  ", Foreground = ToolUi.Muted, VerticalAlignment = VerticalAlignment.Center });
+        _folderText.VerticalAlignment = VerticalAlignment.Center;
+        _folderText.TextTrimming = TextTrimming.CharacterEllipsis;
+        _folderText.TextWrapping = TextWrapping.NoWrap;
+        folderLabel.Children.Add(_folderText);
+        var folderButtons = new StackPanel { Orientation = Orientation.Horizontal };
+        folderButtons.Children.Add(Ghost("باز کردن", (_, _) => { Directory.CreateDirectory(TransferSettings.Current.SaveFolder); ShellActions.OpenPath(TransferSettings.Current.SaveFolder); }));
+        folderButtons.Children.Add(Ghost("تغییر پوشه", (_, _) => ChangeFolder()));
+        DockPanel.SetDock(folderButtons, Dock.Right);
+        folder.Children.Add(folderButtons);
+        folder.Children.Add(folderLabel);
+
+        var bottomStack = new StackPanel();
+        bottomStack.Children.Add(bottom);
+        bottomStack.Children.Add(folder);
+        DockPanel.SetDock(bottomStack, Dock.Bottom);
+        page.Children.Add(bottomStack);
+
+        var hero = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+        hero.Children.Add(Radar(210, "\uE977", 42));
+        _alias.HorizontalAlignment = HorizontalAlignment.Center;
+        _alias.Margin = new Thickness(0, 10, 0, 2);
+        hero.Children.Add(_alias);
+        _address.HorizontalAlignment = HorizontalAlignment.Center;
+        _address.FlowDirection = FlowDirection.LeftToRight;
+        hero.Children.Add(_address);
+        var pill = new StackPanel { Orientation = Orientation.Horizontal };
+        _statusDot.Margin = new Thickness(0, 0, 9, 0);
+        _statusDot.VerticalAlignment = VerticalAlignment.Center;
+        pill.Children.Add(_statusDot);
+        pill.Children.Add(_statusText);
+        hero.Children.Add(new Border
+        {
+            Background = Glass, BorderBrush = Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(99),
+            Padding = new Thickness(16, 7, 16, 7), Margin = new Thickness(0, 12, 0, 0), HorizontalAlignment = HorizontalAlignment.Center, Child = pill
+        });
+        page.Children.Add(hero);
+        return page;
+    }
+
+    // ================================================================== send page
+
+    FrameworkElement BuildSend()
+    {
+        var page = new DockPanel();
+        var head = new StackPanel { Margin = new Thickness(0, 0, 0, 14) };
+        head.Children.Add(ToolUi.Label("ارسال به گوشی", 24, ToolUi.Text, FontWeights.Bold));
+        head.Children.Add(ToolUi.Label("فایل‌ها را انتخاب یا روی این پنجره رها کنید، بعد دستگاه مقصد را بزنید.", 13, ToolUi.Muted));
+        DockPanel.SetDock(head, Dock.Top);
+        page.Children.Add(head);
+
+        var pick = new Grid { Margin = new Thickness(0, 0, 0, 16) };
+        pick.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        pick.ColumnDefinitions.Add(new ColumnDefinition());
+        var tiles = new StackPanel { Orientation = Orientation.Horizontal };
+        tiles.Children.Add(Tile("\uE8A5", "فایل", PickFiles));
+        tiles.Children.Add(Tile("\uE8B7", "پوشه", PickFolder));
+        tiles.Children.Add(Tile("\uE8BD", "متن", AddText));
+        tiles.Children.Add(Tile("\uE77F", "کلیپ‌بورد", AddClipboard));
+        pick.Children.Add(tiles);
+
+        var sel = new DockPanel();
+        var selHead = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+        var clear = Ghost("پاک کردن", (_, _) => { _selection.Clear(); RenderSelection(); });
+        clear.Padding = new Thickness(12, 4, 12, 4);
+        DockPanel.SetDock(clear, Dock.Right);
+        selHead.Children.Add(clear);
+        _selectionSummary.VerticalAlignment = VerticalAlignment.Center;
+        selHead.Children.Add(_selectionSummary);
+        DockPanel.SetDock(selHead, Dock.Top);
+        sel.Children.Add(selHead);
+        sel.Children.Add(new ScrollViewer { Content = _chips, MaxHeight = 70, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        var selCard = Card(sel, new Thickness(14, 10, 14, 10));
+        selCard.Margin = new Thickness(14, 0, 0, 0);
+        Grid.SetColumn(selCard, 1);
+        pick.Children.Add(selCard);
+        DockPanel.SetDock(pick, Dock.Top);
+        page.Children.Add(pick);
+
+        var devHead = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+        var actions = new StackPanel { Orientation = Orientation.Horizontal };
+        actions.Children.Add(Ghost("تازه‌سازی", (_, _) => _node?.Refresh()));
+        actions.Children.Add(Ghost("جستجوی کامل شبکه", (_, _) => _ = ScanAsync()));
+        actions.Children.Add(Ghost("ارسال با QR", (_, _) => ShowQr()));
+        DockPanel.SetDock(actions, Dock.Right);
+        devHead.Children.Add(actions);
+        var title = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        title.Children.Add(ToolUi.Label("دستگاه‌های نزدیک", 16, ToolUi.Text, FontWeights.SemiBold));
+        _scanState.Margin = new Thickness(10, 3, 0, 0);
+        title.Children.Add(_scanState);
+        devHead.Children.Add(title);
+        DockPanel.SetDock(devHead, Dock.Top);
+        page.Children.Add(devHead);
+
+        var area = new Grid();
+        area.Children.Add(new ScrollViewer { Content = _devices, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        area.Children.Add(_devicesEmpty);
+        page.Children.Add(area);
+        RenderSelection();
+        return page;
+    }
+
+    FrameworkElement BuildDevicesEmpty()
+    {
+        var s = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        s.Children.Add(Radar(130, "\uE721", 26));
+        var a = ToolUi.Label("در حال جستجوی دستگاه‌ها…", 15, ToolUi.Text, FontWeights.SemiBold);
+        a.HorizontalAlignment = HorizontalAlignment.Center;
+        a.Margin = new Thickness(0, 6, 0, 2);
+        s.Children.Add(a);
+        var b = ToolUi.Label("اپ LocalSend را روی گوشی باز کنید تا اینجا دیده شود. اگر پیدا نشد «جستجوی کامل شبکه» یا «ارسال با QR» را بزنید.", 12.5, ToolUi.Muted);
+        b.TextAlignment = TextAlignment.Center;
+        b.MaxWidth = 420;
+        s.Children.Add(b);
+        return s;
+    }
+
+    void RenderDevices()
+    {
+        if (_closed) return;
+        var peers = _node?.Peers ?? [];
+        _devices.Children.Clear();
+        foreach (var p in peers) _devices.Children.Add(DeviceCard(p));
+        _devicesEmpty.Visibility = peers.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    Border DeviceCard(Peer p)
+    {
+        var g = new Grid();
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition());
+        var avatar = new Border
+        {
+            Width = 48, Height = 48, CornerRadius = new CornerRadius(24),
+            Background = p.IsMobile ? new LinearGradientBrush(Color.FromRgb(20, 184, 166), Color.FromRgb(14, 116, 144), 45)
+                                    : new LinearGradientBrush(Color.FromRgb(229, 184, 91), Color.FromRgb(180, 120, 40), 45),
+            Child = Glyph(p.IsMobile ? "\uE8EA" : p.Type == "web" ? "\uE774" : "\uE977", 21, Brushes.White)
+        };
+        g.Children.Add(avatar);
+        var text = new StackPanel { Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        var name = ToolUi.Label(p.Alias, 14.5, ToolUi.Text, FontWeights.SemiBold);
+        name.TextWrapping = TextWrapping.NoWrap; name.TextTrimming = TextTrimming.CharacterEllipsis;
+        text.Children.Add(name);
+        var sub = ToolUi.Label((p.Model is { Length: > 0 } m ? FileKinds.Ltr(m) + "  ·  " : "") + FileKinds.Ltr(p.Tag), 12, ToolUi.Muted);
+        sub.TextWrapping = TextWrapping.NoWrap; sub.TextTrimming = TextTrimming.CharacterEllipsis;
+        text.Children.Add(sub);
+        Grid.SetColumn(text, 1);
+        g.Children.Add(text);
+        var card = new Border
+        {
+            Width = 252, Padding = new Thickness(14, 12, 14, 12), Margin = new Thickness(0, 0, 12, 12),
+            CornerRadius = new CornerRadius(18), Background = Glass, BorderBrush = Line, BorderThickness = new Thickness(1),
+            Cursor = Cursors.Hand, Child = g, ToolTip = $"ارسال به {p.Alias}"
+        };
+        card.MouseEnter += (_, _) => { card.Background = GlassHi; card.BorderBrush = ToolUi.Accent; };
+        card.MouseLeave += (_, _) => { card.Background = Glass; card.BorderBrush = Line; };
+        card.MouseLeftButtonUp += async (_, _) => await SendTo(p);
+        Appear(card, 6);
+        return card;
+    }
+
+    async Task ScanAsync()
+    {
+        if (_node == null) return;
+        _scan?.Cancel();
+        var cts = _scan = new CancellationTokenSource();
+        try
+        {
+            _scanState.Text = "جستجو…";
+            await _node.ScanAsync(new Progress<double>(f => _scanState.Text = "جستجو " + TransferProtocol.Fa((long)(f * 100)) + "٪"), cts.Token);
+            _scanState.Text = _node.Peers.Count == 0 ? "دستگاهی پیدا نشد" : "";
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { _scanState.Text = "جستجو انجام نشد"; AppLog.Warn("Scan: " + ex.Message); }
+    }
+
+    // ---- selection
+
+    void AddPaths(IEnumerable<string> paths)
+    {
+        foreach (var path in paths)
+        {
+            if (File.Exists(path))
+            {
+                if (_selection.Any(s => string.Equals(s.Path, path, StringComparison.OrdinalIgnoreCase))) continue;
+                _selection.Add(new SendEntry(path, System.IO.Path.GetFileName(path), new FileInfo(path).Length));
+            }
+            else if (Directory.Exists(path))
+            {
+                var parent = System.IO.Path.GetDirectoryName(path.TrimEnd('\\')) ?? path;
+                try
+                {
+                    foreach (var f in Directory.EnumerateFiles(path, "*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true }).Take(TransferProtocol.MaxFiles))
+                        if (!_selection.Any(s => string.Equals(s.Path, f, StringComparison.OrdinalIgnoreCase)))
+                            _selection.Add(new SendEntry(f, System.IO.Path.GetRelativePath(parent, f).Replace('\\', '/'), new FileInfo(f).Length));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { AppLog.Warn("Folder add: " + ex.Message); }
+            }
+        }
+        RenderSelection();
+    }
+
+    void RenderSelection()
+    {
+        _chips.Children.Clear();
+        if (_selection.Count == 0)
+        {
+            _selectionSummary.Text = "هنوز چیزی انتخاب نشده";
+            _chips.Children.Add(ToolUi.Label("فایل، پوشه یا متن را اضافه کنید — یا آن‌ها را روی پنجره بکشید.", 12, ToolUi.Muted));
+        }
+        else
+        {
+            _selectionSummary.Text = $"{TransferProtocol.Fa(_selection.Count)} مورد  ·  {TransferProtocol.Size(_selection.Sum(s => s.Size))}";
+            foreach (var entry in _selection.Take(40)) _chips.Children.Add(Chip(entry));
+            if (_selection.Count > 40) _chips.Children.Add(ToolUi.Label($"و {TransferProtocol.Fa(_selection.Count - 40)} مورد دیگر", 12, ToolUi.Muted));
+        }
+        if (_node != null) _node.WebFiles = _selection.Where(s => s.Text == null).Select(s => s.Path).ToArray();
+    }
+
+    Border Chip(SendEntry entry)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        if (entry.Text == null && ShellIcons.Get(entry.Path) is { } icon)
+            row.Children.Add(new Image { Source = icon, Width = 16, Height = 16, Margin = new Thickness(0, 0, 6, 0) });
+        else row.Children.Add(Glyph("\uE8BD", 13, ToolUi.AccentHi, new Thickness(0, 0, 6, 0)));
+        var name = new TextBlock { Text = entry.Text != null ? "متن: " + Shorten(entry.Text, 24) : System.IO.Path.GetFileName(entry.Name), MaxWidth = 170, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, FontSize = 12 };
+        row.Children.Add(name);
+        var x = Glyph("\uE711", 9, ToolUi.Muted, new Thickness(8, 0, 0, 0));
+        x.Cursor = Cursors.Hand;
+        x.MouseLeftButtonUp += (_, _) => { _selection.Remove(entry); RenderSelection(); };
+        row.Children.Add(x);
+        return new Border { Background = ToolUi.SurfaceHi, CornerRadius = new CornerRadius(99), Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(0, 0, 6, 6), Child = row, ToolTip = entry.Name };
+    }
+
+    void PickFiles()
+    {
+        var open = new Microsoft.Win32.OpenFileDialog { Multiselect = true, Title = "انتخاب فایل" };
+        if (open.ShowDialog(this) == true) AddPaths(open.FileNames);
+    }
+
+    void PickFolder()
+    {
+        if (ShellActions.PickFolder(null, this) is { } folder) AddPaths([folder]);
+    }
+
+    void AddText()
+    {
+        if (InputDialog.Ask("ارسال متن", "متن یا لینکی که می‌خواهید روی گوشی ببینید:") is { Length: > 0 } text) AddTextEntry(text);
+    }
+
+    void AddClipboard()
+    {
+        try
+        {
+            if (Clipboard.ContainsFileDropList()) AddPaths(Clipboard.GetFileDropList().Cast<string>());
+            else if (Clipboard.ContainsText()) AddTextEntry(Clipboard.GetText());
+        }
+        catch (System.Runtime.InteropServices.COMException) { }
+    }
+
+    void AddTextEntry(string text)
+    {
+        var dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "Negarkhaneh", "send");
+        Directory.CreateDirectory(dir);
+        var file = System.IO.Path.Combine(dir, Guid.NewGuid().ToString("N")[..8] + ".txt");
+        File.WriteAllText(file, text);
+        _selection.Add(new SendEntry(file, "message.txt", new FileInfo(file).Length, text));
+        RenderSelection();
+    }
+
+    async Task SendTo(Peer peer, string? pin = null)
+    {
+        if (_node == null) return;
+        if (_selection.Count == 0) { Toast("اول فایل یا متنی انتخاب کنید."); return; }
+        var entries = _selection.ToList();
+        var items = entries.Select((e, i) => new TransferItem { Id = "f" + i, Name = e.Name, Size = e.Size, Path = e.Path, Preview = e.Text }).ToList();
+        var session = new TransferSession { Incoming = false, PeerAlias = peer.Alias, PeerModel = peer.Model, PeerType = peer.Type, PeerAddress = peer.Address, Items = items };
+        ShowProgress(session, peer);
+        try
+        {
+            await _node.SendAsync(peer, session, entries.Select(e => (e.Path, e.Name)).ToList(), pin);
+        }
+        catch (TransferNode.PinRequiredException)
+        {
+            HideOverlay();
+            if (InputDialog.Ask("رمز ورود", $"«{peer.Alias}» برای دریافت رمز (PIN) می‌خواهد:") is { Length: > 0 } code) await SendTo(peer, code);
+            return;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or System.Text.Json.JsonException or TaskCanceledException)
+        {
+            if (session.State != TransferState.Cancelled) { session.State = TransferState.Failed; session.Message = "ارتباط با دستگاه برقرار نشد. گوشی و رایانه باید روی یک وای‌فای باشند."; }
+        }
+    }
+
+    // ================================================================== settings page
+
+    FrameworkElement BuildSettings()
+    {
+        var s = new StackPanel { MaxWidth = 640, HorizontalAlignment = HorizontalAlignment.Left };
+        s.Children.Add(ToolUi.Label("تنظیمات انتقال", 24, ToolUi.Text, FontWeights.Bold));
+        s.Children.Add(Spacer(10));
+
+        var name = ToolUi.Input(TransferSettings.Current.Alias, 280);
+        var saveName = ToolUi.Button("ذخیره", true, (_, _) =>
+        {
+            var v = name.Text.Trim();
+            TransferSettings.Update(t => t.Alias = v.Length == 0 ? TransferSettings.DefaultAlias() : v[..Math.Min(40, v.Length)]);
+            name.Text = TransferSettings.Current.Alias;
+            RefreshIdentity();
+            _node?.Refresh();
+            Toast("نام دستگاه ذخیره شد");
+        });
+        var nameRow = new StackPanel { Orientation = Orientation.Horizontal };
+        nameRow.Children.Add(name); nameRow.Children.Add(saveName);
+        var nameCard = new StackPanel();
+        nameCard.Children.Add(CardTitle("\uE7EF", "نام این رایانه"));
+        nameCard.Children.Add(ToolUi.Label("گوشی‌ها این نام را در فهرست دستگاه‌های نزدیک می‌بینند.", 12.5, ToolUi.Muted));
+        nameRow.Margin = new Thickness(0, 10, 0, 0);
+        nameCard.Children.Add(nameRow);
+        s.Children.Add(Card(nameCard)); s.Children.Add(Spacer(12));
+
+        var options = new StackPanel();
+        options.Children.Add(CardTitle("\uE713", "رفتار"));
+        var always = ToolUi.Check("همیشه برای گوشی‌ها قابل مشاهده باشد (حتی وقتی این پنجره بسته است)", TransferSettings.Current.AlwaysOn);
+        always.Click += (_, _) => { TransferSettings.Update(t => t.AlwaysOn = always.IsChecked == true); TransferHub.ApplyBackgroundSetting(); };
+        var open = ToolUi.Check("پس از دریافت، پوشه باز شود", TransferSettings.Current.OpenFolderWhenDone);
+        open.Click += (_, _) => TransferSettings.Update(t => t.OpenFolderWhenDone = open.IsChecked == true);
+        options.Children.Add(always); options.Children.Add(open);
+        var folderRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
+        folderRow.Children.Add(Ghost("تغییر پوشهٔ دریافت", (_, _) => ChangeFolder()));
+        options.Children.Add(folderRow);
+        s.Children.Add(Card(options)); s.Children.Add(Spacer(12));
+
+        var net = new StackPanel();
+        net.Children.Add(CardTitle("\uE701", "شبکه و فایروال"));
+        var info = ToolUi.Label("", 12.5, ToolUi.Muted);
+        net.Children.Add(info);
+        var fw = ToolUi.Button("اجازه در فایروال ویندوز", false, async (_, _) => await AllowFirewall());
+        fw.HorizontalAlignment = HorizontalAlignment.Left;
+        fw.Margin = new Thickness(0, 10, 0, 0);
+        net.Children.Add(fw);
+        s.Children.Add(Card(net));
+        s.IsVisibleChanged += (_, _) =>
+        {
+            if (!s.IsVisible) return;
+            var ips = string.Join("، ", PhoneSession.Addresses().Take(3).Select(a => a.ToString()));
+            info.Text = _node == null ? "سرویس انتقال فعال نیست." :
+                $"نشانی این رایانه: {(ips.Length > 0 ? ips : "—")}\nپورت LocalSend (HTTPS): {_node.Port}\nپورت صفحهٔ مرورگر: {_node.WebPort}\n" +
+                $"کشف خودکار: {(_node.MulticastListening ? "فعال" : "در دسترس نیست؛ از «جستجوی کامل شبکه» استفاده کنید")}";
+        };
+        return new ScrollViewer { Content = s, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden };
+    }
+
+    void ChangeFolder()
+    {
+        if (ShellActions.PickFolder(TransferSettings.Current.SaveFolder, this) is { } folder)
+        {
+            TransferSettings.Update(t => t.SaveFolder = folder);
+            _folderText.Text = folder;
+        }
+    }
+
+    void BuildFirewallBanner()
+    {
+        var g = new DockPanel();
+        var button = ToolUi.Button("اجازه بده", true, async (_, _) => await AllowFirewall());
+        button.Padding = new Thickness(14, 5, 14, 5);
+        DockPanel.SetDock(button, Dock.Right);
+        g.Children.Add(button);
+        var close = Glyph("\uE711", 10, ToolUi.Muted, new Thickness(12, 0, 4, 0));
+        close.Cursor = Cursors.Hand;
+        close.MouseLeftButtonUp += (_, _) => _firewallBanner.Visibility = Visibility.Collapsed;
+        DockPanel.SetDock(close, Dock.Right);
+        g.Children.Add(close);
+        var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        row.Children.Add(Glyph("\uE7BA", 16, ToolUi.Gold, new Thickness(0, 0, 10, 0)));
+        row.Children.Add(ToolUi.Label("اگر گوشی این رایانه را نمی‌بیند، فایروال ویندوز اتصال را بسته است. یک‌بار اجازه دهید (فقط شبکهٔ خانگی).", 12.5, ToolUi.Text));
+        g.Children.Add(row);
+        _firewallBanner.Child = g;
+        _firewallBanner.Background = ToolUi.Frozen("#26E5B85B");
+        _firewallBanner.BorderBrush = ToolUi.Frozen("#66E5B85B");
+        _firewallBanner.BorderThickness = new Thickness(1);
+        _firewallBanner.CornerRadius = new CornerRadius(14);
+        _firewallBanner.Padding = new Thickness(14, 9, 10, 9);
+        _firewallBanner.Margin = new Thickness(0, 0, 0, 14);
+    }
+
+    async Task AllowFirewall()
+    {
+        bool ok = await TransferFirewall.AllowAsync();
+        if (ok) _firewallBanner.Visibility = Visibility.Collapsed;
+        Toast(ok ? "دسترسی فایروال باز شد" : "اجازهٔ فایروال داده نشد");
+    }
+
+    // ================================================================== overlays
+
+    void ShowOverlay(UIElement content, double width = 470)
+    {
+        _overlayCard.Width = width;
+        _overlayCard.Child = content;
+        _overlayCard.Background = ToolUi.Frozen("#F2101C35");
+        _overlayCard.BorderBrush = ToolUi.Border;
+        _overlayCard.BorderThickness = new Thickness(1);
+        _overlayCard.CornerRadius = new CornerRadius(24);
+        _overlayCard.Padding = new Thickness(26, 24, 26, 22);
+        _overlayCard.Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 40, ShadowDepth = 8, Opacity = 0.5, Color = Colors.Black };
+        _overlay.Visibility = Visibility.Visible;
+        _overlay.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160)));
+        var scale = new ScaleTransform(0.94, 0.94);
+        _overlayCard.RenderTransformOrigin = new Point(0.5, 0.5);
+        _overlayCard.RenderTransform = scale;
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        scale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(220)) { EasingFunction = ease });
+        scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(220)) { EasingFunction = ease });
+    }
+
+    void HideOverlay()
+    {
+        _onTick = null;
+        _tick.Stop();
+        _overlay.Visibility = Visibility.Collapsed;
+        _overlayCard.Child = null;
+    }
+
+    /// <summary>Incoming request card. Resolves to the save folder, or null when declined / closed.</summary>
+    Task<string?> AskAsync(IncomingRequest r, CancellationToken ct)
+    {
+        var tcs = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _pendingAsk?.TrySetResult(null);
+        _pendingAsk = tcs;
+        BringToFront();
+        Go(0);
+        var s = new StackPanel();
+        var head = new Grid();
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        head.ColumnDefinitions.Add(new ColumnDefinition());
+        head.Children.Add(new Border
+        {
+            Width = 56, Height = 56, CornerRadius = new CornerRadius(28),
+            Background = new LinearGradientBrush(Color.FromRgb(20, 184, 166), Color.FromRgb(14, 116, 144), 45),
+            Child = Glyph(r.ViaBrowser ? "\uE774" : r.Type == "mobile" ? "\uE8EA" : "\uE977", 24, Brushes.White)
+        });
+        var t = new StackPanel { Margin = new Thickness(14, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        t.Children.Add(ToolUi.Label($"«{r.Alias}» می‌خواهد فایل بفرستد", 17, ToolUi.Text, FontWeights.Bold));
+        t.Children.Add(ToolUi.Label($"{TransferProtocol.Fa(r.Files.Count)} فایل  ·  {TransferProtocol.Size(r.Total)}  ·  {FileKinds.Ltr(r.Address.ToString())}" + (r.ViaBrowser ? "  ·  از مرورگر" : ""), 12.5, ToolUi.Muted));
+        Grid.SetColumn(t, 1);
+        head.Children.Add(t);
+        s.Children.Add(head);
+
+        var list = new StackPanel { Margin = new Thickness(0, 16, 0, 0) };
+        foreach (var f in r.Files.Take(6)) list.Children.Add(FileRow(f.FileName, f.Size, null));
+        if (r.Files.Count > 6) list.Children.Add(ToolUi.Label($"و {TransferProtocol.Fa(r.Files.Count - 6)} فایل دیگر", 12, ToolUi.Muted));
+        s.Children.Add(new Border { Background = ToolUi.Frozen("#660B1426"), CornerRadius = new CornerRadius(14), Padding = new Thickness(12, 8, 12, 8), Child = list });
+        s.Children.Add(ToolUi.Label("ذخیره در: " + TransferSettings.Current.SaveFolder, 11.5, ToolUi.Muted));
+        ((FrameworkElement)s.Children[^1]).Margin = new Thickness(2, 8, 0, 0);
+
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 18, 0, 0) };
+        var accept = ToolUi.Button("پذیرفتن", true, (_, _) => { HideOverlay(); tcs.TrySetResult(TransferSettings.Current.SaveFolder); });
+        var decline = ToolUi.Button("رد کردن", false, (_, _) => { HideOverlay(); tcs.TrySetResult(null); });
+        accept.MinWidth = 130;
+        buttons.Children.Add(accept); buttons.Children.Add(decline);
+        s.Children.Add(buttons);
+        ShowOverlay(s);
+        accept.Focus();
+        var reg = ct.Register(() => Dispatcher.BeginInvoke(() => { if (tcs.TrySetResult(null)) HideOverlay(); }));
+        tcs.Task.ContinueWith(_ => reg.Dispose(), TaskScheduler.Default);
+        return tcs.Task;
+    }
+
+    void ShowText(IncomingRequest r)
+    {
+        BringToFront();
+        var text = r.Text ?? "";
+        var s = new StackPanel();
+        s.Children.Add(CardTitle("\uE8BD", $"پیام از «{r.Alias}»"));
+        var box = ToolUi.Input(text);
+        box.IsReadOnly = true; box.TextWrapping = TextWrapping.Wrap; box.MaxHeight = 260; box.MinHeight = 80;
+        box.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+        box.Margin = new Thickness(0, 6, 0, 0);
+        s.Children.Add(box);
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 16, 0, 0) };
+        buttons.Children.Add(ToolUi.Button("کپی", true, (_, _) => { ShellActions.TrySetClipboardText(text); HideOverlay(); Toast("متن کپی شد"); }));
+        if (Uri.TryCreate(text.Trim(), UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https")
+            buttons.Children.Add(ToolUi.Button("باز کردن لینک", false, (_, _) => { ShellActions.OpenPath(uri.AbsoluteUri); HideOverlay(); }));
+        buttons.Children.Add(ToolUi.Button("بستن", false, (_, _) => HideOverlay()));
+        s.Children.Add(buttons);
+        ShowOverlay(s);
+    }
+
+    /// <summary>Live progress card for both directions.</summary>
+    void ShowProgress(TransferSession session, Peer? peer)
+    {
+        var s = new StackPanel();
+        s.Children.Add(CardTitle(session.Incoming ? "\uE896" : "\uE724", session.Incoming ? $"دریافت از «{session.PeerAlias}»" : $"ارسال به «{session.PeerAlias}»"));
+        var percent = ToolUi.Label("۰٪", 38, ToolUi.Text, FontWeights.Bold);
+        percent.Margin = new Thickness(0, 6, 0, 0);
+        s.Children.Add(percent);
+        var (track, fill) = Bar(10);
+        s.Children.Add(track);
+        var detail = ToolUi.Label("", 12.5, ToolUi.Muted);
+        detail.Margin = new Thickness(0, 8, 0, 0);
+        s.Children.Add(detail);
+
+        var rows = new StackPanel();
+        var bars = new List<(TransferItem Item, Border Fill, Grid Track, TextBlock State)>();
+        foreach (var item in session.Items.Take(60))
+        {
+            var (t, f) = Bar(4);
+            var state = ToolUi.Label("", 11, ToolUi.Muted);
+            rows.Children.Add(FileRow(item.Name, item.Size, (t, state)));
+            bars.Add((item, f, t, state));
+        }
+        s.Children.Add(new Border
+        {
+            Background = ToolUi.Frozen("#660B1426"), CornerRadius = new CornerRadius(14), Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(0, 14, 0, 0),
+            Child = new ScrollViewer { Content = rows, MaxHeight = 210, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }
+        });
+
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 18, 0, 0) };
+        var cancel = ToolUi.Button("لغو", false, (_, _) =>
+        {
+            if (session.Incoming) _node?.Receiver.CancelActive();
+            else session.Cancel.Cancel();
+        });
+        var close = ToolUi.Button("بستن", true, (_, _) => HideOverlay()) ;
+        var reveal = ToolUi.Button("نمایش در پوشه", false, (_, _) =>
+        {
+            if (session.Items.FirstOrDefault(i => i.State == TransferState.Done)?.Path is { } p) ShellActions.RevealInExplorer(p);
+        });
+        var retry = ToolUi.Button("تلاش دوباره", false, async (_, _) => { if (peer != null) await SendTo(peer); });
+        close.Visibility = reveal.Visibility = retry.Visibility = Visibility.Collapsed;
+        buttons.Children.Add(close); buttons.Children.Add(reveal); buttons.Children.Add(retry); buttons.Children.Add(cancel);
+        s.Children.Add(buttons);
+        ShowOverlay(s, 520);
+
+        bool finishedShown = false;
+        _onTick = () =>
+        {
+            double frac = session.Fraction;
+            percent.Text = TransferProtocol.Fa((long)Math.Round(frac * 100)) + "٪";
+            fill.Width = track.ActualWidth * frac;
+            double speed = session.SampleSpeed();
+            if (!session.Finished)
+            {
+                detail.Text = session.Message ?? $"{TransferProtocol.Size(session.Done)} از {TransferProtocol.Size(session.Total)}" +
+                    (speed > 0 ? $"  ·  {TransferProtocol.Speed(speed)}" : "") +
+                    (session.Remaining(speed) is { } left ? $"  ·  {TransferProtocol.Eta(left)} مانده" : "");
+            }
+            foreach (var (item, f, t, st) in bars)
+            {
+                f.Width = item.Size == 0 ? (item.State == TransferState.Done ? t.ActualWidth : 0) : t.ActualWidth * Math.Clamp((double)item.Done / item.Size, 0, 1);
+                f.Background = item.State switch { TransferState.Done => ToolUi.Success, TransferState.Failed => ToolUi.Danger, _ => ToolUi.AccentHi };
+                st.Text = item.State switch { TransferState.Done => "✓", TransferState.Failed => "ناموفق", TransferState.Running => "", _ => "" };
+            }
+            if (session.Finished && !finishedShown)
+            {
+                finishedShown = true;
+                bool good = session.State == TransferState.Done;
+                detail.Text = session.Message ?? "";
+                detail.Foreground = good ? ToolUi.Success : ToolUi.Danger;
+                fill.Background = good ? ToolUi.Success : ToolUi.Danger;
+                cancel.Visibility = Visibility.Collapsed;
+                close.Visibility = Visibility.Visible;
+                reveal.Visibility = good && session.Incoming ? Visibility.Visible : Visibility.Collapsed;
+                retry.Visibility = !good && !session.Incoming && peer != null ? Visibility.Visible : Visibility.Collapsed;
+                if (good && !session.Incoming && _selection.Any(e => e.Text != null))
+                {
+                    _selection.RemoveAll(e => e.Text != null);
+                    RenderSelection();
+                }
+            }
+        };
+        _tick.Start();
+    }
+
+    FrameworkElement FileRow(string name, long size, (Grid Track, TextBlock State)? progress)
+    {
+        var g = new Grid { Margin = new Thickness(0, 5, 0, 5) };
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition());
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.Children.Add(Glyph(KindGlyph(name), 15, ToolUi.AccentHi, new Thickness(0, 0, 10, 0)));
+        var middle = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        middle.Children.Add(new TextBlock { Text = name, TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 12.5, Foreground = ToolUi.Text });
+        if (progress is { } p) { p.Track.Margin = new Thickness(0, 4, 0, 0); middle.Children.Add(p.Track); }
+        Grid.SetColumn(middle, 1);
+        g.Children.Add(middle);
+        var right = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        if (progress is { } q) { q.State.Margin = new Thickness(0, 0, 8, 0); right.Children.Add(q.State); }
+        right.Children.Add(ToolUi.Label(TransferProtocol.Size(size), 11.5, ToolUi.Muted));
+        Grid.SetColumn(right, 2);
+        g.Children.Add(right);
+        return g;
+    }
+
+    void ShowQr()
+    {
+        if (_node?.WebLink() is not { } link) { Toast("به شبکهٔ خانگی وصل نیستید."); return; }
+        var s = new StackPanel();
+        s.Children.Add(CardTitle("\uE774", "ارسال با مرورگر گوشی"));
+        s.Children.Add(ToolUi.Label(_selection.Count(e => e.Text == null) > 0
+            ? $"کد را با دوربین گوشی اسکن کنید؛ {TransferProtocol.Fa(_selection.Count(e => e.Text == null))} فایل انتخاب‌شده در صفحه برای دانلود آماده است."
+            : "کد را با دوربین گوشی اسکن کنید. هنوز فایلی انتخاب نکرده‌اید؛ گوشی فقط می‌تواند به رایانه بفرستد.", 12.5, ToolUi.Muted));
+        var big = new Image { Width = 230, Height = 230, Source = Qr(link) };
+        s.Children.Add(new Border { Background = Brushes.White, CornerRadius = new CornerRadius(18), Padding = new Thickness(10), Margin = new Thickness(0, 16, 0, 10), HorizontalAlignment = HorizontalAlignment.Center, Child = big });
+        var l = ToolUi.Label(FileKinds.Ltr(link), 12, ToolUi.Muted);
+        l.HorizontalAlignment = HorizontalAlignment.Center;
+        s.Children.Add(l);
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 14, 0, 0) };
+        buttons.Children.Add(ToolUi.Button("کپی لینک", false, (_, _) => { ShellActions.TrySetClipboardText(link); Toast("لینک کپی شد"); }));
+        buttons.Children.Add(ToolUi.Button("بستن", true, (_, _) => HideOverlay()));
+        s.Children.Add(buttons);
+        ShowOverlay(s, 430);
+    }
+
+    void Toast(string text)
+    {
+        if (_overlay.Visibility == Visibility.Visible && _overlayCard.Child != null && _onTick != null) return;
+        var root = (Grid)Content;
+        var toast = new Border
+        {
+            Background = ToolUi.Frozen("#F21B2D52"), BorderBrush = ToolUi.Accent, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(99),
+            Padding = new Thickness(18, 8, 18, 8), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(0, 0, 0, 24), Child = ToolUi.Label(text, 13, ToolUi.Text), IsHitTestVisible = false
+        };
+        root.Children.Add(toast);
+        var fade = new DoubleAnimationUsingKeyFrames();
+        fade.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+        fade.KeyFrames.Add(new LinearDoubleKeyFrame(1, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(180))));
+        fade.KeyFrames.Add(new LinearDoubleKeyFrame(1, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(2200))));
+        fade.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(2600))));
+        fade.Completed += (_, _) => root.Children.Remove(toast);
+        toast.BeginAnimation(OpacityProperty, fade);
+    }
+
+    void BringToFront()
+    {
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Show();
+        Activate();
+        Topmost = true; Topmost = false;
+    }
+
+    // ================================================================== small visual kit
+
+    static TextBlock Glyph(string code, double size, Brush brush, Thickness? margin = null) => new()
+    {
+        Text = code, FontFamily = Icons, FontSize = size, Foreground = brush, Margin = margin ?? new Thickness(0),
+        HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, FlowDirection = FlowDirection.LeftToRight
+    };
+
+    static string KindGlyph(string name) => TransferProtocol.MimeOf(name) switch
+    {
+        var m when m.StartsWith("image/") => "\uEB9F",
+        var m when m.StartsWith("video/") => "\uE714",
+        var m when m.StartsWith("audio/") => "\uE8D6",
+        "text/plain" => "\uE8BD",
+        _ => "\uE8A5"
+    };
+
+    static Border Card(UIElement child, Thickness? padding = null) => new()
+    {
+        Background = Glass, BorderBrush = Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(20),
+        Padding = padding ?? new Thickness(18, 16, 18, 16), Child = child
+    };
+
+    static FrameworkElement CardTitle(string glyph, string text)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
+        row.Children.Add(Glyph(glyph, 16, ToolUi.AccentHi, new Thickness(0, 0, 9, 0)));
+        row.Children.Add(ToolUi.Label(text, 15, ToolUi.Text, FontWeights.SemiBold));
+        return row;
+    }
+
+    static FrameworkElement Step(string n, string text)
+    {
+        var g = new Grid { Margin = new Thickness(0, 4, 0, 4) };
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition());
+        g.Children.Add(new Border { Width = 22, Height = 22, CornerRadius = new CornerRadius(11), Background = ToolUi.SurfaceHi, Child = ToolUi.Label(n, 11.5, ToolUi.AccentHi, FontWeights.Bold).Also(l => { l.HorizontalAlignment = HorizontalAlignment.Center; l.VerticalAlignment = VerticalAlignment.Center; }) });
+        var t = ToolUi.Label(text, 12.5, ToolUi.Text);
+        t.Margin = new Thickness(10, 1, 0, 0);
+        Grid.SetColumn(t, 1);
+        g.Children.Add(t);
+        return g;
+    }
+
+    static Button Ghost(string text, RoutedEventHandler click)
+    {
+        var b = ToolUi.Button(text, false, click);
+        b.MinWidth = 0;
+        b.Padding = new Thickness(14, 6, 14, 6);
+        b.Background = ToolUi.Frozen("#991B2D52");
+        b.BorderBrush = Line;
+        return b;
+    }
+
+    static Border Tile(string glyph, string text, Action click)
+    {
+        var s = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        s.Children.Add(Glyph(glyph, 24, ToolUi.AccentHi));
+        var l = ToolUi.Label(text, 12.5, ToolUi.Text);
+        l.HorizontalAlignment = HorizontalAlignment.Center;
+        l.Margin = new Thickness(0, 6, 0, 0);
+        s.Children.Add(l);
+        var tile = new Border
+        {
+            Width = 92, Height = 92, Margin = new Thickness(0, 0, 10, 0), CornerRadius = new CornerRadius(20),
+            Background = Glass, BorderBrush = Line, BorderThickness = new Thickness(1), Cursor = Cursors.Hand, Child = s
+        };
+        tile.MouseEnter += (_, _) => { tile.Background = GlassHi; tile.BorderBrush = ToolUi.Accent; };
+        tile.MouseLeave += (_, _) => { tile.Background = Glass; tile.BorderBrush = Line; };
+        tile.MouseLeftButtonUp += (_, _) => click();
+        return tile;
+    }
+
+    static (Grid Track, Border Fill) Bar(double height)
+    {
+        var track = new Grid { Height = height, ClipToBounds = true };
+        track.Children.Add(new Border { Background = ToolUi.Frozen("#801B2D52"), CornerRadius = new CornerRadius(height / 2) });
+        var fill = new Border
+        {
+            HorizontalAlignment = HorizontalAlignment.Left, Width = 0, CornerRadius = new CornerRadius(height / 2),
+            Background = new LinearGradientBrush(Color.FromRgb(45, 212, 191), Color.FromRgb(20, 184, 166), 0)
+        };
+        track.Children.Add(fill);
+        return (track, fill);
+    }
+
+    static FrameworkElement Spacer(double h) => new Border { Height = h };
+
+    static FrameworkElement Glow(Color color, double size, HorizontalAlignment h, VerticalAlignment v, Thickness margin) => new Ellipse
+    {
+        Width = size, Height = size, HorizontalAlignment = h, VerticalAlignment = v, Margin = margin, IsHitTestVisible = false,
+        Fill = new RadialGradientBrush(color, Color.FromArgb(0, color.R, color.G, color.B))
+    };
+
+    /// <summary>Pulsing rings around a round badge, like LocalSend's "waiting" screen.</summary>
+    static FrameworkElement Radar(double size, string glyph, double glyphSize)
+    {
+        var g = new Grid { Width = size, Height = size, HorizontalAlignment = HorizontalAlignment.Center };
+        for (int i = 0; i < 3; i++)
+        {
+            var ring = new Ellipse { Stroke = ToolUi.AccentHi, StrokeThickness = 1.6, Opacity = 0, RenderTransformOrigin = new Point(0.5, 0.5) };
+            var scale = new ScaleTransform(0.4, 0.4);
+            ring.RenderTransform = scale;
+            var begin = TimeSpan.FromSeconds(i * 0.95);
+            var dur = new Duration(TimeSpan.FromSeconds(2.85));
+            var grow = new DoubleAnimation(0.42, 1, dur) { BeginTime = begin, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = new SineEase { EasingMode = EasingMode.EaseOut } };
+            scale.BeginAnimation(ScaleTransform.ScaleXProperty, grow);
+            scale.BeginAnimation(ScaleTransform.ScaleYProperty, grow);
+            ring.BeginAnimation(OpacityProperty, new DoubleAnimation(0.75, 0, dur) { BeginTime = begin, RepeatBehavior = RepeatBehavior.Forever });
+            g.Children.Add(ring);
+        }
+        g.Children.Add(new Ellipse { Width = size * 0.62, Height = size * 0.62, Fill = new RadialGradientBrush(Color.FromArgb(60, 20, 184, 166), Color.FromArgb(0, 20, 184, 166)) });
+        var badge = new Border
+        {
+            Width = size * 0.44, Height = size * 0.44, CornerRadius = new CornerRadius(size * 0.22),
+            Background = new LinearGradientBrush(Color.FromRgb(20, 184, 166), Color.FromRgb(14, 116, 144), 45),
+            BorderBrush = ToolUi.Frozen("#662DD4BF"), BorderThickness = new Thickness(2),
+            Child = Glyph(glyph, glyphSize, Brushes.White),
+            Effect = new System.Windows.Media.Effects.DropShadowEffect { Color = Color.FromRgb(20, 184, 166), BlurRadius = 30, ShadowDepth = 0, Opacity = 0.6 }
+        };
+        g.Children.Add(badge);
+        return g;
+    }
+
+    static void Appear(FrameworkElement e, double offset)
+    {
+        var move = new TranslateTransform(0, offset);
+        e.RenderTransform = move;
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        e.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(240)) { EasingFunction = ease });
+        move.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(offset, 0, TimeSpan.FromMilliseconds(280)) { EasingFunction = ease });
+    }
+
+    static BitmapImage Qr(string text)
+    {
+        using var generator = new QRCodeGenerator();
+        using var data = generator.CreateQrCode(text, QRCodeGenerator.ECCLevel.M);
+        using var code = new PngByteQRCode(data);
+        using var stream = new MemoryStream(code.GetGraphic(10, [11, 20, 38, 255], [255, 255, 255, 255], false));
+        var bitmap = new BitmapImage();
+        bitmap.BeginInit(); bitmap.CacheOption = BitmapCacheOption.OnLoad; bitmap.StreamSource = stream; bitmap.EndInit();
+        bitmap.Freeze();
+        return bitmap;
+    }
+
+    static string Shorten(string s, int n) { s = s.ReplaceLineEndings(" "); return s.Length <= n ? s : s[..n] + "…"; }
+}
+
+internal static class FluentExtensions
+{
+    public static T Also<T>(this T value, Action<T> act) { act(value); return value; }
 }

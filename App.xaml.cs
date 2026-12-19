@@ -174,6 +174,10 @@ public partial class App : Application
         RunSelfTestIfRequested(e.Args);
         if (HandleFeatureArgs(e.Args)) return;
 
+        // Nearby transfer (LocalSend compatible): incoming requests open the transfer window; optional tray visibility.
+        Shamsa.Services.Transfer.TransferHub.OpenWindow = () => Shamsa.Views.PhoneWindow.Open([]);
+        Shamsa.Services.Transfer.TransferHub.ApplyBackgroundSetting();
+
         bool silent = e.Args.Any(a => a.Equals("--tray", StringComparison.OrdinalIgnoreCase));
         string? tabArg = e.Args.FirstOrDefault(a => a.StartsWith("--tab=", StringComparison.OrdinalIgnoreCase));
         int? tab = tabArg != null && int.TryParse(tabArg[6..], out int t) ? t : null;

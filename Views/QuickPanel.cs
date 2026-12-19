@@ -128,7 +128,7 @@ internal static partial class QuickPanel
             Card(Label("امروز",17),Mini("tasks"),Mini("water")),Card(Mini("music"))})
         {tile.Width=302; tiles.Children.Add(tile);}
         return Stack(Card(stats,day,start),
-            Card(Label("فرمان فارسی  ·  مثلاً «صدا روی پنجاه»"),command,Row(run,voice,Btn("ارسال به گوشی",PhoneWindow.Pick),Btn("دریافت از گوشی",()=>new PhoneWindow([]).Show()))),tiles);
+            Card(Label("فرمان فارسی  ·  مثلاً «صدا روی پنجاه»"),command,Row(run,voice,Btn("ارسال به گوشی",PhoneWindow.Pick),Btn("دریافت از گوشی",()=>PhoneWindow.Open([])))),tiles);
     }
     internal static string PrayerLine(Shamsa.Desktop.Smart.Modes.PrayerClock.NextAzan? next) =>
         next == null ? "" : "   ·   "+Shamsa.Desktop.Smart.Modes.PrayerClock.Duration(next.Remaining)+

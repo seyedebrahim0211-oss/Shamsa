@@ -730,7 +730,7 @@ public partial class DonutMenuWindow : Window
         {
             case "phone":
                 HideMenu();
-                new PhoneWindow(files).Show();
+                PhoneWindow.Open(files);
                 return;
             case "append":
                 var cursor = System.Windows.Forms.Cursor.Position;
