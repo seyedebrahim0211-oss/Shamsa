@@ -1,120 +1,216 @@
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.Logging;
+using System.Buffers.Binary;
 using System.Net;
 using System.Net.NetworkInformation;
-using System.Security.Cryptography;
+using System.Net.Sockets;
 using System.Text;
+using Shamsa.Services.Transfer;
 
 namespace Shamsa.Services;
 
-internal sealed class PhoneSession : IAsyncDisposable
+/// <summary>
+/// Network helpers for nearby transfer and the phone browser page (used when the phone has no LocalSend app).
+/// The page talks to <see cref="TransferNode"/> over plain HTTP on the local network only.
+/// </summary>
+internal static class PhoneSession
 {
-    internal static bool Local(IPAddress ip) => ip.GetAddressBytes() is [10, _, _, _]
+    internal static bool Local(IPAddress ip) => ip.AddressFamily == AddressFamily.InterNetwork && ip.GetAddressBytes() is [10, _, _, _]
         or [192, 168, _, _] or [172, >= 16 and <= 31, _, _];
 
-    internal static IPAddress[] Addresses() => NetworkInterface.GetAllNetworkInterfaces()
-        .Where(n => n.OperationalStatus == OperationalStatus.Up)
-        .OrderByDescending(n => n.NetworkInterfaceType == NetworkInterfaceType.Wireless80211)
-        .SelectMany(n => n.GetIPProperties().UnicastAddresses.Select(a => a.Address))
-        .Where(Local).Distinct().ToArray();
+    static readonly string[] VirtualHints = ["hyper-v", "virtual", "vmware", "virtualbox", "vbox", "wsl", "docker", "loopback", "pseudo", "tap-", "tunnel", "vpn", "wireguard", "zerotier", "tailscale", "hamachi"];
 
-    readonly WebApplication server;
-    readonly string token = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
-    readonly CancellationTokenSource stop = new();
-    int receiving;
-    internal string Link => server.Urls.Single() + "/" + token + "/";
+    /// <summary>True for adapters that phones on the Wi-Fi can never reach (Hyper-V/WSL switches, VPNs, VMs).</summary>
+    internal static bool IsVirtual(string name, string description) =>
+        VirtualHints.Any(h => name.Contains(h, StringComparison.OrdinalIgnoreCase) || description.Contains(h, StringComparison.OrdinalIgnoreCase))
+        || name.StartsWith("vEthernet", StringComparison.OrdinalIgnoreCase);
 
-    internal PhoneSession(IPAddress address, string[] paths, Func<string,long,Task<string?>>? choose = null)
+    static IEnumerable<(NetworkInterface Nic, UnicastIPAddressInformation Address)> Candidates() =>
+        NetworkInterface.GetAllNetworkInterfaces()
+            .Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType != NetworkInterfaceType.Loopback)
+            .Select(n => (Nic: n, Props: n.GetIPProperties()))
+            // Real LAN adapters first: has a gateway, not virtual, Wi-Fi before Ethernet.
+            .OrderByDescending(x => !IsVirtual(x.Nic.Name, x.Nic.Description))
+            .ThenByDescending(x => x.Props.GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetwork && !g.Address.Equals(IPAddress.Any)))
+            .ThenByDescending(x => x.Nic.NetworkInterfaceType == NetworkInterfaceType.Wireless80211)
+            .SelectMany(x => x.Props.UnicastAddresses.Where(a => Local(a.Address)).Select(a => (x.Nic, a)));
+
+    /// <summary>Private IPv4 addresses of this PC, best guess for "the Wi-Fi the phone is on" first.</summary>
+    internal static IPAddress[] Addresses()
     {
-        if (!Local(address)) throw new ArgumentException("نشانی شبکه محلی معتبر نیست");
-        var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { Args = [] });
-        builder.Logging.ClearProviders();
-        builder.WebHost.ConfigureKestrel(k => {
-            k.Listen(address, 0);
-            k.Limits.MaxConcurrentConnections = 12;
-            k.Limits.MaxRequestBodySize = 8L << 30;
-        });
-        server = builder.Build();
-        var files = paths.Where(File.Exists).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        var page = new StringBuilder("""
-            <!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-            <title>نگارخانه</title><style>body{background:#0b1730;color:white;font:17px/2 Tahoma,sans-serif;max-width:36rem;margin:7vh auto;padding:20px}
-            h2{color:#60e5d6}a,input{box-sizing:border-box;display:block;padding:14px;background:#203653;color:white;border:1px solid #536a85;border-radius:17px;margin:12px 0;width:100%;overflow-wrap:anywhere;text-decoration:none}</style><h2>نگارخانه · انتقال محلی</h2>
-            """);
-        for (int i = 0; i < files.Length; i++)
-            page.Append($"<a download href='{i}'>↓ <bdi>{WebUtility.HtmlEncode(Path.GetFileName(files[i]))}</bdi></a>");
-        if (choose != null) page.Append("""
-            <label>ارسال به رایانه · تا ۸ گیگابایت<input id="pick" type="file"></label><output id="msg"></output>
-            <script>const pick=document.querySelector('#pick'),msg=document.querySelector('#msg');
-            pick.onchange=async()=>{const f=pick.files[0];if(!f)return;pick.disabled=true;msg.textContent='روی رایانه محل ذخیره را تأیید کنید…';
-            try{const r=await fetch('in',{method:'POST',headers:{'X-Name':encodeURIComponent(f.name)},body:f});msg.textContent=r.ok?'ذخیره شد':'ارسال انجام نشد'}
-            catch{msg.textContent='ارتباط قطع شد'}finally{pick.value='';pick.disabled=false}}</script>
-            """);
-        page.Append("<p>تا پایان انتقال، پنجرهٔ رایانه را باز نگه دارید.</p></html>");
-        server.Run(async c => {
-            var req = c.Request;
-            var res = c.Response;
-            res.Headers["Cache-Control"] = "no-store";
-            res.Headers["Referrer-Policy"] = "no-referrer";
-            res.Headers["X-Content-Type-Options"] = "nosniff";
-            res.Headers["Content-Security-Policy"] = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'";
-            if (c.Connection.RemoteIpAddress is not {} remote || !Local(remote) ||
-                req.Host.Value != $"{address}:{c.Connection.LocalPort}" ||
-                !req.Path.StartsWithSegments("/" + token, StringComparison.Ordinal, out var rest))
-            { res.StatusCode = 404; return; }
-            using var cancel = CancellationTokenSource.CreateLinkedTokenSource(stop.Token,c.RequestAborted);
-            c.RequestAborted = cancel.Token;
-            if (req.Method == "GET" && rest.Value == "/")
-            {
-                res.ContentType = "text/html; charset=utf-8";
-                await res.WriteAsync(page.ToString(),cancel.Token);
-                return;
-            }
-            if ((req.Method == "GET" || req.Method == "HEAD") &&
-                int.TryParse(rest.Value?.TrimStart('/'),out var i) && i >= 0 && i < files.Length && File.Exists(files[i]))
-            {
-                await Results.File(files[i],"application/octet-stream",Path.GetFileName(files[i]),enableRangeProcessing:true).ExecuteAsync(c);
-                return;
-            }
-            if (rest.Value != "/in" || req.Method != "POST" || choose == null ||
-                req.Headers.Origin.ToString() != "http://" + req.Host.Value ||
-                req.ContentLength is not long size || size > (8L << 30) || !req.Headers.ContainsKey("X-Name"))
-            { res.StatusCode = 404; return; }
-            if (Interlocked.Exchange(ref receiving,1) != 0) { res.StatusCode = 409; return; }
-            try
-            {
-                var name = Path.GetFileName(Uri.UnescapeDataString(req.Headers["X-Name"].ToString()));
-                if (name.Length is 0 or > 180 || name.Any(ch => char.IsControl(ch) || char.GetUnicodeCategory(ch)==System.Globalization.UnicodeCategory.Format)
-                    || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) { res.StatusCode = 400; return; }
-                var dest = await choose(name,size).WaitAsync(cancel.Token);
-                if (dest == null) { res.StatusCode = 403; return; }
-                var temp = dest + "." + Guid.NewGuid().ToString("N") + ".part";
-                try
-                {
-                    await using (var output = new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None,131072,true))
-                    {
-                        await req.Body.CopyToAsync(output,131072,cancel.Token);
-                        if (output.Length != size) throw new IOException();
-                    }
-                    cancel.Token.ThrowIfCancellationRequested();
-                    File.Move(temp,dest,false);
-                    res.StatusCode = 201;
-                }
-                finally { File.Delete(temp); }
-            }
-            catch (IOException) { res.StatusCode = 409; }
-            finally { Interlocked.Exchange(ref receiving,0); }
-        });
+        try { return Candidates().Select(c => c.Address.Address).Distinct().ToArray(); }
+        catch (NetworkInformationException) { return []; }
     }
 
-    internal Task Start() => server.StartAsync(stop.Token);
-    public async ValueTask DisposeAsync()
+    /// <summary>Address + mask of each real (non-virtual) LAN adapter, for the subnet scan.</summary>
+    internal static (IPAddress Address, IPAddress Mask)[] Subnets()
     {
-        stop.Cancel();
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-        try { await server.StopAsync(limit.Token); }
-        finally { await server.DisposeAsync(); stop.Dispose(); }
+        try
+        {
+            return Candidates().Where(c => !IsVirtual(c.Nic.Name, c.Nic.Description))
+                .Select(c => (c.Address.Address, c.Address.IPv4Mask ?? IPAddress.Parse("255.255.255.0")))
+                .DistinctBy(c => c.Item1).ToArray();
+        }
+        catch (NetworkInformationException) { return []; }
     }
+
+    /// <summary>All host addresses of a subnet, capped to a /24 around the address so a scan stays quick.</summary>
+    internal static IEnumerable<IPAddress> Hosts(IPAddress address, IPAddress mask)
+    {
+        uint ip = BinaryPrimitives.ReadUInt32BigEndian(address.GetAddressBytes());
+        uint m = BinaryPrimitives.ReadUInt32BigEndian(mask.GetAddressBytes());
+        if (m < 0xFFFFFF00) m = 0xFFFFFF00;
+        uint net = ip & m, last = ~m;
+        for (uint h = 1; h < last; h++)
+        {
+            if ((net | h) == ip) continue;
+            var bytes = new byte[4];
+            BinaryPrimitives.WriteUInt32BigEndian(bytes, net | h);
+            yield return new IPAddress(bytes);
+        }
+    }
+
+    /// <summary>The mobile page: download what the PC offers, send files or a short text to the PC.</summary>
+    internal static string Page(string alias, IReadOnlyList<string> files)
+    {
+        var list = new StringBuilder();
+        for (int i = 0; i < files.Count; i++)
+        {
+            long size = 0;
+            try { size = new FileInfo(files[i]).Length; } catch (IOException) { }
+            var name = WebUtility.HtmlEncode(Path.GetFileName(files[i]));
+            list.Append($"<a class='file' download href='f/{i}'><span class='ico'>{Kind(files[i])}</span><span class='meta'><bdi class='name'>{name}</bdi><small>{TransferProtocol.Size(size)}</small></span><span class='dl'>↓</span></a>");
+        }
+        var hasFiles = files.Count > 0;
+        return Template
+            .Replace("{{ALIAS}}", WebUtility.HtmlEncode(alias))
+            .Replace("{{FILES}}", list.ToString())
+            .Replace("{{COUNT}}", TransferProtocol.Fa(files.Count))
+            .Replace("{{HASFILES}}", hasFiles ? "" : "hidden");
+    }
+
+    static string Kind(string path) => TransferProtocol.MimeOf(path) switch
+    {
+        var m when m.StartsWith("image/") => "🖼",
+        var m when m.StartsWith("video/") => "🎬",
+        var m when m.StartsWith("audio/") => "🎵",
+        "application/pdf" => "📕",
+        "application/zip" or "application/vnd.rar" or "application/x-7z-compressed" => "🗜",
+        "application/vnd.android.package-archive" => "📦",
+        _ => "📄"
+    };
+
+    const string Template = """
+<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b1426"><title>نگارخانه · انتقال</title>
+<style>
+:root{--bg:#0b1426;--card:#13213d;--hi:#1b2d52;--line:#2a3f66;--text:#f1f5f9;--muted:#94a3b8;--accent:#14b8a6;--accent2:#2dd4bf;--gold:#e5b85b;--bad:#f43f5e;--ok:#10b981}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--text)}
+body{font:15px/1.7 Vazirmatn,"Segoe UI",Tahoma,system-ui,sans-serif;min-height:100vh;
+background:radial-gradient(120% 60% at 100% 0,#14b8a633,transparent 60%),radial-gradient(90% 50% at 0 100%,#e5b85b1f,transparent 60%),var(--bg)}
+main{max-width:34rem;margin:0 auto;padding:20px 16px 40px}
+header{display:flex;align-items:center;gap:14px;margin:6px 0 20px}
+.pc{width:54px;height:54px;border-radius:18px;display:grid;place-items:center;font-size:26px;flex:none;
+background:linear-gradient(135deg,var(--accent),#0e7490);box-shadow:0 10px 30px #14b8a655;position:relative}
+.pc:after{content:"";position:absolute;inset:-6px;border-radius:22px;border:2px solid #2dd4bf55;animation:ring 2.4s infinite}
+@keyframes ring{0%{transform:scale(.9);opacity:1}100%{transform:scale(1.25);opacity:0}}
+h1{font-size:19px;margin:0;line-height:1.4}
+.sub{color:var(--muted);font-size:13px}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--ok);margin-left:6px;box-shadow:0 0 0 3px #10b98133}
+section{background:#13213dd9;border:1px solid var(--line);border-radius:22px;padding:16px;margin:14px 0;backdrop-filter:blur(8px)}
+h2{font-size:15px;margin:0 0 12px;display:flex;align-items:center;gap:8px}
+h2 .n{background:var(--hi);color:var(--accent2);border-radius:99px;padding:0 10px;font-size:12px}
+.file{display:flex;align-items:center;gap:12px;padding:10px 12px;margin:8px 0;border-radius:16px;background:var(--hi);color:var(--text);text-decoration:none;border:1px solid transparent}
+.file:active{border-color:var(--accent)}
+.ico{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;background:#0b1426;font-size:20px;flex:none}
+.meta{flex:1;min-width:0;display:flex;flex-direction:column}
+.name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+small{color:var(--muted);font-size:12px}
+.dl{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:var(--accent);color:#fff;font-weight:bold;flex:none}
+.btn{display:block;width:100%;border:0;border-radius:16px;padding:14px;font:inherit;font-weight:bold;color:#fff;
+background:linear-gradient(135deg,var(--accent),#0d9488);box-shadow:0 8px 24px #14b8a644;margin-top:10px}
+.btn.ghost{background:var(--hi);box-shadow:none;color:var(--text);border:1px solid var(--line)}
+.btn:disabled{opacity:.5}
+.drop{display:flex;flex-direction:column;align-items:center;gap:6px;padding:26px 12px;border:2px dashed #2dd4bf66;border-radius:20px;
+background:#0b142680;text-align:center;cursor:pointer;transition:.2s}
+.drop.on{border-color:var(--accent2);background:#14b8a61a}
+.drop b{font-size:16px}.big{font-size:38px;line-height:1}
+input[type=file]{display:none}
+textarea{width:100%;min-height:74px;border-radius:14px;border:1px solid var(--line);background:#0b1426;color:var(--text);font:inherit;padding:10px;resize:vertical}
+.up{margin-top:12px}
+.row{padding:8px 0;border-bottom:1px solid #2a3f6655}.row:last-child{border:0}
+.row .top{display:flex;justify-content:space-between;gap:10px;font-size:13px}
+.bar{height:6px;border-radius:9px;background:#0b1426;overflow:hidden;margin-top:6px}
+.bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--accent2),var(--accent));border-radius:9px;transition:width .2s}
+.row.done .bar i{background:var(--ok)}.row.fail .bar i{background:var(--bad)}
+.status{margin-top:12px;padding:12px;border-radius:14px;background:var(--hi);font-size:14px;display:none}
+.status.show{display:block}.status.ok{background:#10b98122;color:#6ee7b7}.status.bad{background:#f43f5e22;color:#fda4af}
+.total{display:flex;justify-content:space-between;color:var(--muted);font-size:12px;margin-top:8px}
+footer{color:var(--muted);font-size:12px;text-align:center;margin-top:18px}
+[hidden]{display:none!important}
+</style></head><body><main>
+<header><div class="pc">💻</div><div><h1><bdi>{{ALIAS}}</bdi></h1><div class="sub"><span class="dot"></span>متصل از طریق شبکهٔ محلی</div></div></header>
+
+<section {{HASFILES}}><h2>دریافت از رایانه <span class="n">{{COUNT}} فایل</span></h2>{{FILES}}
+<button class="btn ghost" id="all">دانلود همه</button></section>
+
+<section><h2>ارسال به رایانه</h2>
+<label class="drop" id="drop"><span class="big">⇪</span><b>انتخاب عکس، ویدیو یا هر فایل</b><small>چند فایل را با هم انتخاب کنید · روی رایانه تأیید می‌شود</small>
+<input id="pick" type="file" multiple></label>
+<div class="up" id="list"></div><div class="total" id="total" hidden><span id="tp"></span><span id="ts"></span></div>
+<button class="btn" id="cancel" hidden>لغو ارسال</button>
+<div class="status" id="msg"></div></section>
+
+<section><h2>ارسال متن یا لینک</h2><textarea id="text" placeholder="متن، لینک یا یادداشت…"></textarea>
+<button class="btn ghost" id="sendText">ارسال متن</button></section>
+<footer>نگارخانه · انتقال مستقیم در شبکهٔ خانگی، بدون اینترنت</footer>
+</main><script>
+const $=s=>document.querySelector(s),fa=n=>Number(n).toLocaleString('fa-IR');
+function size(b){const u=['بایت','کیلوبایت','مگابایت','گیگابایت'];let i=0;while(b>=1024&&i<3){b/=1024;i++}return fa(i?b.toFixed(b<10?1:0):b)+' '+u[i]}
+function say(t,k){const m=$('#msg');m.textContent=t;m.className='status show '+(k||'')}
+const info={alias:(/android/i.test(navigator.userAgent)?'گوشی اندروید':/iphone|ipad/i.test(navigator.userAgent)?'آیفون':'مرورگر'),version:'2.0',deviceModel:navigator.platform||null,deviceType:'web',fingerprint:''};
+$('#all')&&($('#all').onclick=()=>{document.querySelectorAll('a.file').forEach((a,i)=>setTimeout(()=>a.click(),i*900))});
+const drop=$('#drop');['dragenter','dragover'].forEach(e=>drop.addEventListener(e,ev=>{ev.preventDefault();drop.classList.add('on')}));
+['dragleave','drop'].forEach(e=>drop.addEventListener(e,ev=>{ev.preventDefault();drop.classList.remove('on')}));
+drop.addEventListener('drop',ev=>send([...ev.dataTransfer.files]));
+$('#pick').onchange=()=>{send([...$('#pick').files]);$('#pick').value=''};
+let current=null,busy=false;
+async function prepare(files){
+ return fetch('prepare',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({info,files})});
+}
+async function send(list){
+ if(!list.length||busy)return;busy=true;drop.style.pointerEvents='none';
+ const map={},ids=[];list.forEach((f,i)=>{const id='w'+i;ids.push(id);map[id]={id,fileName:f.name,size:f.size,fileType:f.type||'application/octet-stream'}});
+ const box=$('#list');box.innerHTML=list.map((f,i)=>`<div class="row" id="r${i}"><div class="top"><bdi>${f.name.replace(/[<&>]/g,'')}</bdi><small>${size(f.size)}</small></div><div class="bar"><i></i></div></div>`).join('');
+ say('روی رایانه درخواست را تأیید کنید…');
+ let r;try{r=await prepare(map)}catch{say('ارتباط با رایانه برقرار نشد','bad');return done()}
+ if(r.status==403){say('رایانه درخواست را نپذیرفت','bad');return done()}
+ if(r.status==409){say('رایانه مشغول انتقال دیگری است؛ کمی بعد امتحان کنید','bad');return done()}
+ if(r.status==204){say('ارسال شد ✓','ok');return done()}
+ if(!r.ok){say('ارسال انجام نشد','bad');return done()}
+ const s=await r.json();current=s.sessionId;$('#cancel').hidden=false;$('#total').hidden=false;
+ const total=list.reduce((a,f)=>a+f.size,0);let base=0,t0=performance.now(),fails=0;say('در حال ارسال…');
+ for(let i=0;i<list.length;i++){
+  const tok=s.files[ids[i]],row=$('#r'+i);if(!tok){row.classList.add('done');row.querySelector('i').style.width='100%';base+=list[i].size;continue}
+  const ok=await new Promise(res=>{const x=new XMLHttpRequest();current_x=x;
+   x.open('POST',`upload?sessionId=${encodeURIComponent(s.sessionId)}&fileId=${ids[i]}&token=${tok}`);
+   x.upload.onprogress=e=>{const p=e.loaded/list[i].size;row.querySelector('i').style.width=(p*100)+'%';
+    const sent=base+e.loaded,sec=(performance.now()-t0)/1000;$('#tp').textContent=fa(Math.round(sent*100/Math.max(total,1)))+'٪ · '+size(sent)+' از '+size(total);
+    $('#ts').textContent=sec>0.5?size(sent/sec)+'/ث':''};
+   x.onload=()=>res(x.status>=200&&x.status<300);x.onerror=x.onabort=()=>res(false);x.send(list[i])});
+  base+=list[i].size;row.classList.add(ok?'done':'fail');row.querySelector('i').style.width='100%';if(!ok)fails++;
+  if(!current)break;
+ }
+ if(!current)say('ارسال لغو شد','bad');else say(fails?`${fa(fails)} فایل ارسال نشد`:'همهٔ فایل‌ها رسید ✓',fails?'bad':'ok');
+ done();
+}
+let current_x=null;
+function done(){busy=false;current=null;drop.style.pointerEvents='';$('#cancel').hidden=true}
+$('#cancel').onclick=()=>{const id=current;current=null;current_x&&current_x.abort();if(id)fetch('cancel?sessionId='+encodeURIComponent(id),{method:'POST'})};
+$('#sendText').onclick=async()=>{const t=$('#text').value.trim();if(!t)return;$('#sendText').disabled=true;
+ try{const r=await prepare({t:{id:'t',fileName:'message.txt',size:new Blob([t]).size,fileType:'text/plain',preview:t}});
+  say(r.status==204?'متن روی رایانه نمایش داده شد ✓':'ارسال متن انجام نشد',r.status==204?'ok':'bad');if(r.status==204)$('#text').value=''}
+ catch{say('ارتباط با رایانه برقرار نشد','bad')}finally{$('#sendText').disabled=false}};
+</script></body></html>
+""";
 }

@@ -1,5 +1,5 @@
 ﻿#ifndef MyAppVersion
-#define MyAppVersion "3.14.1"
+#define MyAppVersion "3.15.0"
 #endif
 #define AppName "Negarkhaneh"
 

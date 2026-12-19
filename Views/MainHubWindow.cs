@@ -759,7 +759,7 @@ public sealed class MainHubWindow : Window
         var quick = new WrapPanel { Margin = new Thickness(0, 0, 0, 14) };
         quick.Children.Add(ActionButton("پنل سریع", "", QuickPanel.Open, "GoldButton"));
         quick.Children.Add(ActionButton("ارسال به گوشی", "", PhoneWindow.Pick));
-        quick.Children.Add(ActionButton("دریافت از گوشی", "", () => new PhoneWindow([]).Show()));
+        quick.Children.Add(ActionButton("دریافت از گوشی", "", () => PhoneWindow.Open([])));
         quick.Children.Add(ActionButton("اسکرین‌شات", "", () => RecorderFeature.TakeScreenshot()));
         quick.Children.Add(ActionButton("شروع سریع دسکتاپ", "", () => Navigate("desktop.home")));
         quick.Children.Add(ActionButton("جستجوی سریع", "", DesktopFeature.ShowLauncher));
