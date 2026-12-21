@@ -11,6 +11,8 @@ internal sealed class TransferSettings
     public bool AlwaysOn { get; set; }
     /// <summary>Open the folder after an incoming batch finishes.</summary>
     public bool OpenFolderWhenDone { get; set; } = true;
+    /// <summary>Optional receive PIN (LocalSend "?pin="): when set, other apps must send it before anything is shown or received.</summary>
+    public string ReceivePin { get; set; } = "";
 
     static string FilePath => Path.Combine(AppPaths.DataDir, "transfer.json");
     static TransferSettings? _current;

@@ -467,15 +467,29 @@ public partial class App : Application
         var menu = new Forms.ContextMenuStrip { RightToLeft = Forms.RightToLeft.Yes, ShowCheckMargin = true };
         var open = new Forms.ToolStripMenuItem("🖼 باز کردن نگارخانه", null, (_, _) => OpenHub("home")) { Font = new System.Drawing.Font(menu.Font, System.Drawing.FontStyle.Bold) };
         menu.Items.Add(open);
-        menu.Items.Add("پنل سریع نگارخانه", null, (_, _) => QuickPanel.Open());
-        menu.Items.Add("🧺 قفسه موقت (Drop Shelf)", null, (_, _) => _shelfWindow?.ShowShelf());
-        menu.Items.Add("🔄 مبدل فایل", null, (_, _) => OpenHub("files.convert"));
-        menu.Items.Add("🗂 مرتب‌سازی Downloads الان", null, (_, _) => OrganizeDownloadsNow());
-        menu.Items.Add(new Forms.ToolStripSeparator());
-        AddFeatureTrayItems(menu);
+        // Short, grouped menu: the everyday actions on top, everything else in three sub-menus.
+        menu.Items.Add("📸 اسکرین‌شات (Ctrl+Alt+S)", null, (_, _) => Shamsa.Recording.RecorderFeature.TakeScreenshot());
+        menu.Items.Add("🎥 ضبط صفحه (Ctrl+Alt+R)", null, (_, _) => OpenHub("capture.recorder"));
+        menu.Items.Add("📱 ارسال به گوشی", null, (_, _) => Shamsa.Views.PhoneWindow.Pick());
+        menu.Items.Add("⚡ پنل سریع", null, (_, _) => QuickPanel.Open());
         menu.Items.Add(new Forms.ToolStripSeparator());
 
-        _menuPreview = AddToggle(menu, "پیش‌نمایش ویدیو/تصویر کنار موس", v => SettingsService.Update(s => s.HoverPreviewEnabled = v));
+        var files = new Forms.ToolStripMenuItem("📁 فایل‌ها و رسانه");
+        files.DropDownItems.Add("🔄 مبدل و کم‌حجم‌سازی", null, (_, _) => OpenHub("files.convert"));
+        files.DropDownItems.Add("💧 واترمارک و ابزارهای رسانه", null, (_, _) => OpenHub("files.media"));
+        files.DropDownItems.Add("📋 صف کارهای رسانه", null, (_, _) => Views.JobQueueWindow.ShowQueue());
+        files.DropDownItems.Add("🗂 مرتب‌سازی Downloads الان", null, (_, _) => OrganizeDownloadsNow());
+        files.DropDownItems.Add("🧺 قفسهٔ موقت", null, (_, _) => _shelfWindow?.ShowShelf());
+        files.DropDownItems.Add("🎨 استودیو پوشه: آیکون و قفل", null, (_, _) => OpenHub("folders.studio"));
+        menu.Items.Add(files);
+        var desktop = new Forms.ToolStripMenuItem("🖥 دسکتاپ");
+        AddFeatureTrayItems(desktop.DropDownItems);
+        menu.Items.Add(desktop);
+        var quick = new Forms.ToolStripMenuItem("🎚 روشن / خاموش");
+        menu.Items.Add(quick);
+        menu.Items.Add(new Forms.ToolStripSeparator());
+
+        _menuPreview = AddToggle(quick.DropDownItems, "پیش‌نمایش ویدیو/تصویر کنار موس", v => SettingsService.Update(s => s.HoverPreviewEnabled = v));
 
         var sizeMenu = new Forms.ToolStripMenuItem("📐 اندازه پیش‌نمایش");
         foreach (var (label, px) in new[] { ("خیلی کوچک (180px)", 180), ("کوچک (250px)", 250), ("متوسط (320px)", 320), ("بزرگ (420px)", 420), ("خیلی بزرگ (520px)", 520) })
@@ -487,10 +501,10 @@ public partial class App : Application
                 s.PreviewSize = targetPx <= 260 ? 0 : targetPx >= 400 ? 2 : 1;
             }));
         }
-        menu.Items.Add(sizeMenu);
-        _menuDonut = AddToggle(menu, "منوی دایره‌ای (Ctrl + کشیدن)", v => SettingsService.Update(s => s.DonutEnabled = v));
-        _menuAutoOrganize = AddToggle(menu, "مرتب‌سازی خودکار Downloads", v => SettingsService.Update(s => s.AutoOrganizeEnabled = v));
-        _menuStartup = AddToggle(menu, "اجرا با شروع ویندوز", v =>
+        quick.DropDownItems.Add(sizeMenu);
+        _menuDonut = AddToggle(quick.DropDownItems, "منوی دایره‌ای (Ctrl + کشیدن)", v => SettingsService.Update(s => s.DonutEnabled = v));
+        _menuAutoOrganize = AddToggle(quick.DropDownItems, "مرتب‌سازی خودکار Downloads", v => SettingsService.Update(s => s.AutoOrganizeEnabled = v));
+        _menuStartup = AddToggle(quick.DropDownItems, "اجرا با شروع ویندوز", v =>
         {
             StartupManager.SetEnabled(v);
             SettingsService.Save();
@@ -511,11 +525,11 @@ public partial class App : Application
         };
     }
 
-    private static Forms.ToolStripMenuItem AddToggle(Forms.ContextMenuStrip menu, string text, Action<bool> onChange)
+    private static Forms.ToolStripMenuItem AddToggle(Forms.ToolStripItemCollection items, string text, Action<bool> onChange)
     {
         var item = new Forms.ToolStripMenuItem(text) { CheckOnClick = true };
         item.Click += (_, _) => onChange(item.Checked);
-        menu.Items.Add(item);
+        items.Add(item);
         return item;
     }
 

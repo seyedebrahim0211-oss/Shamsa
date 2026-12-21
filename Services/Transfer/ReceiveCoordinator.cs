@@ -89,6 +89,8 @@ internal sealed class ReceiveCoordinator
 
     public TransferSession? Active { get { lock (_gate) return _active; } }
 
+    private readonly Dictionary<IPAddress, DateTime> _textTimes = new();
+
     public async Task<(int Status, PrepareUploadResponse? Body)> PrepareAsync(PrepareUploadRequest req, IPAddress remote, bool viaBrowser, CancellationToken ct)
     {
         if (req.Files.Count is 0 or > TransferProtocol.MaxFiles) return (400, null);
@@ -104,7 +106,15 @@ internal sealed class ReceiveCoordinator
 
         if (request.Text != null)
         {
-            // A message, not a file: show it, nothing is written to disk.
+            // A message, not a file: show it, nothing is written to disk. Rate-limited per address so a
+            // device on the same network cannot flood the screen with messages.
+            lock (_textTimes)
+            {
+                var now = DateTime.UtcNow;
+                if (_textTimes.TryGetValue(remote, out var last) && now - last < TimeSpan.FromSeconds(3)) return (429, null);
+                if (_textTimes.Count > 256) _textTimes.Clear();
+                _textTimes[remote] = now;
+            }
             TextReceived?.Invoke(request);
             return (204, null);
         }

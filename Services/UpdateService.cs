@@ -225,12 +225,21 @@ public static class UpdateService
 
     private static async Task<string> ExpectedSha256Async(UpdateInfo release, string fileName, CancellationToken token)
     {
-        string manifest;
-        try { manifest = await Http.GetStringAsync(release.ChecksumsUrl, token); }
+        byte[] sums;
+        string sig;
+        try
+        {
+            sums = await Http.GetByteArrayAsync(release.ChecksumsUrl, token);
+            sig = await Http.GetStringAsync(release.ChecksumsUrl + ".sig", token);
+        }
         catch (HttpRequestException) when (!release.FromMirror && MirrorBase is { } mirror)
         {
-            manifest = await Http.GetStringAsync(mirror + "/SHA256SUMS.txt", token);
+            sums = await Http.GetByteArrayAsync(mirror + "/SHA256SUMS.txt", token);
+            sig = await Http.GetStringAsync(mirror + "/SHA256SUMS.txt.sig", token);
         }
+        if (sums.Length > 64 * 1024 || !UpdateSignature.Verify(sums, sig))
+            throw new InvalidDataException("امضای دیجیتال فهرست به‌روزرسانی معتبر نیست؛ این نسخه از ناشر رسمی نیست و نصب نمی‌شود.");
+        string manifest = System.Text.Encoding.UTF8.GetString(sums);
         return ParseChecksum(manifest, fileName) ?? throw new InvalidDataException("هش معتبر فایل نصب در فهرست SHA-256 پیدا نشد.");
     }
 
@@ -355,9 +364,11 @@ public static class UpdateService
         bool known = name == release.FileName || name == release.SmallFileName;
         if (!known || !full.Equals(Path.GetFullPath(Path.Combine(UpdatesDirectory, name)), StringComparison.OrdinalIgnoreCase) || !File.Exists(full))
             throw new InvalidOperationException("مسیر نصب‌کننده معتبر نیست.");
-        // Defence against a swapped file between download and launch.
+        // Defence against a swapped file between download and launch: the file stays open without write or
+        // delete sharing from the hash check until the installer process has started.
         string expected = await ExpectedSha256Async(release, name, token);
-        if (!await VerifyAsync(full, expected, token))
+        using var guard = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, useAsync: true);
+        if (!Convert.ToHexString(await SHA256.HashDataAsync(guard, token)).Equals(expected, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("فایل نصب پس از دانلود تغییر کرده است؛ نصب متوقف شد.");
         // Signed app ⇒ the update must carry a valid signature from the same publisher.
         string? refused = SignatureCheck.UpdatePolicy(SignatureCheck.Check(Environment.ProcessPath), SignatureCheck.Check(full));

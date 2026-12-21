@@ -636,6 +636,20 @@ internal sealed class PhoneWindow : Window
         var open = ToolUi.Check("پس از دریافت، پوشه باز شود", TransferSettings.Current.OpenFolderWhenDone);
         open.Click += (_, _) => TransferSettings.Update(t => t.OpenFolderWhenDone = open.IsChecked == true);
         options.Children.Add(always); options.Children.Add(open);
+
+        // Optional receive PIN: other LocalSend/Negarkhaneh apps must enter it before a request reaches you.
+        options.Children.Add(ToolUi.Label("رمز دریافت (PIN، اختیاری): اگر تعیین شود، دستگاه‌های دیگر پیش از ارسال باید آن را وارد کنند. صفحهٔ وب کد QR کلید جداگانهٔ خودش را دارد.", 12.5, ToolUi.Muted));
+        var pin = new PasswordBox { Width = 160, Password = TransferSettings.Current.ReceivePin, Padding = new Thickness(8, 6, 8, 6), FlowDirection = FlowDirection.LeftToRight, MaxLength = 32 };
+        var pinRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
+        pinRow.Children.Add(pin);
+        pinRow.Children.Add(ToolUi.Button("ذخیرهٔ رمز", false, (_, _) =>
+        {
+            var v = pin.Password.Trim();
+            if (v.Length is > 0 and < 4) { Toast("رمز باید دست‌کم ۴ نویسه باشد"); return; }
+            TransferSettings.Update(t => t.ReceivePin = v);
+            Toast(v.Length == 0 ? "رمز دریافت برداشته شد" : "رمز دریافت ذخیره شد");
+        }));
+        options.Children.Add(pinRow);
         var folderRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
         folderRow.Children.Add(Ghost("تغییر پوشهٔ دریافت", (_, _) => ChangeFolder()));
         options.Children.Add(folderRow);

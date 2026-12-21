@@ -129,11 +129,22 @@ public sealed class AppSettings
     public bool ExplorerMenuEnabled { get; set; } = true;
     public string WatermarkText { get; set; } = string.Empty;
     public string WatermarkImagePath { get; set; } = string.Empty;
-    /// <summary>0=بالا چپ، 1=بالا راست، 2=پایین چپ، 3=پایین راست، 4=وسط</summary>
+    /// <summary>0=بالا چپ، 1=بالا راست، 2=پایین چپ، 3=پایین راست، 4=وسط، 5=دلخواه (جای لوگو و متن جداگانه با موس)</summary>
     public int WatermarkPosition { get; set; } = 3;
     public int WatermarkOpacity { get; set; } = 80;
     /// <summary>Logo width / text height as a percentage of the frame width.</summary>
     public int WatermarkSizePercent { get; set; } = 16;
+    /// <summary>Free placement (position 5): 0..1 across the free space inside the safe margin; 0.5 = centre.</summary>
+    public double WatermarkLogoX { get; set; } = 1;
+    public double WatermarkLogoY { get; set; } = 1;
+    public double WatermarkTextX { get; set; } = 1;
+    public double WatermarkTextY { get; set; } = 0.86;
+    /// <summary>Text height as a percentage of the frame width (0 = follow the logo size).</summary>
+    public int WatermarkTextSizePercent { get; set; } = 0;
+    public string WatermarkTextColorHex { get; set; } = "#FFFFFF";
+    public bool WatermarkShadow { get; set; } = true;
+    /// <summary>The in-app visual tour has been shown once (opened automatically on first run).</summary>
+    public bool TourSeen { get; set; }
     public int SubtitleFontSize { get; set; } = 22;
     public string SubtitleColorHex { get; set; } = "#FFFFFF";
 
@@ -159,6 +170,8 @@ public static class SettingsService
 
     /// <summary>Raised (on the caller's thread) after settings are saved.</summary>
     public static event Action? Changed;
+
+    private static double Clamp01(double v) => double.IsFinite(v) ? Math.Clamp(v, 0, 1) : 0.5;
 
     public static void Load()
     {
@@ -216,7 +229,13 @@ public static class SettingsService
                     loaded.UpdateMirrorUrl ??= string.Empty;
                     loaded.WatermarkText ??= string.Empty;
                     loaded.WatermarkImagePath ??= string.Empty;
-                    loaded.WatermarkPosition = Math.Clamp(loaded.WatermarkPosition, 0, 4);
+                    loaded.WatermarkPosition = Math.Clamp(loaded.WatermarkPosition, 0, 5);
+        loaded.WatermarkLogoX = Clamp01(loaded.WatermarkLogoX);
+        loaded.WatermarkLogoY = Clamp01(loaded.WatermarkLogoY);
+        loaded.WatermarkTextX = Clamp01(loaded.WatermarkTextX);
+        loaded.WatermarkTextY = Clamp01(loaded.WatermarkTextY);
+        loaded.WatermarkTextSizePercent = loaded.WatermarkTextSizePercent == 0 ? 0 : Math.Clamp(loaded.WatermarkTextSizePercent, 4, 50);
+        if (!Shamsa.Services.ConverterService.IsHexColor(loaded.WatermarkTextColorHex)) loaded.WatermarkTextColorHex = "#FFFFFF";
                     loaded.WatermarkOpacity = Math.Clamp(loaded.WatermarkOpacity, 10, 100);
                     loaded.WatermarkSizePercent = Math.Clamp(loaded.WatermarkSizePercent, 4, 50);
                     loaded.SubtitleFontSize = Math.Clamp(loaded.SubtitleFontSize, 12, 48);

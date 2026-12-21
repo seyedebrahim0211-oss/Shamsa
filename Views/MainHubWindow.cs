@@ -69,8 +69,8 @@ public sealed class MainHubWindow : Window
         new("capture", "ضبط و تصویر"),
         
         new("desktop", "دسکتاپ"),
-        
-        new("settings", "تنظیمات و به‌روزرسانی"),
+        new("advanced", "دسکتاپ · پیشرفته"),
+        new("settings", "تنظیمات و راهنما"),
         
     };
 
@@ -147,7 +147,16 @@ public sealed class MainHubWindow : Window
         Content = root;
 
         PreviewKeyDown += OnPreviewKeyDown;
+        AllowDrop = true;
+        DragOver += (_, e) => { e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; };
+        Drop += OnFilesDropped;
         Navigate("home");
+        if (!SettingsService.Current.TourSeen)
+        {
+            // First run (or first run after this update): open the visual tour once.
+            Navigate("help");
+            SettingsService.Update(x => x.TourSeen = true);
+        }
         if (SettingsService.Current.HubSidebarCollapsed) SetCollapsed(true, persist: false);
     }
 
@@ -204,6 +213,21 @@ public sealed class MainHubWindow : Window
             Factory = () => Dash().DetachTab(4) ?? Empty()
         });
 
+        Add(new HubPage
+        {
+            Id = "files.media", Group = "files", Glyph = "\uE91B", Title = "واترمارک و ابزارهای رسانه",
+            Subtitle = "طراحی واترمارک با پیش‌نمایش زنده و جابه‌جایی با موس، پریست‌های کم‌حجم‌سازی و ظاهر زیرنویس.",
+            Keywords = "watermark logo preset subtitle media واترمارک لوگو پریست زیرنویس رسانه",
+            Factory = MediaToolsSettingsWindow.CreateHosted
+        });
+        Add(new HubPage
+        {
+            Id = "files.queue", Group = "files", Glyph = "\uE9D5", Title = "صف کارها و ارسال به گوشی",
+            Subtitle = "وضعیت تبدیل‌ها و واترمارک‌های در حال اجرا، و ارسال/دریافت فایل با گوشی در شبکهٔ خانگی.",
+            Keywords = "queue jobs phone transfer send receive صف کار گوشی ارسال دریافت انتقال",
+            Scroll = true, Factory = BuildQueuePage
+        });
+
         // ---- capture / folders
         Add(new HubPage
         {
@@ -224,7 +248,7 @@ public sealed class MainHubWindow : Window
         foreach (var p in DesktopStudioView.Pages)
             Add(new HubPage
             {
-                Id = "desktop." + p.Id, Group = "desktop", Glyph = p.Glyph, Title = p.Title, Keywords = p.Keywords,
+                Id = "desktop." + p.Id, Group = EssentialDesktop.Contains(p.Id) ? "desktop" : "advanced", Glyph = p.Glyph, Title = p.Title, Keywords = p.Keywords,
                 DesktopPage = p.Id, Factory = () => DesktopView()
             });
         Add(new HubPage
@@ -253,6 +277,9 @@ public sealed class MainHubWindow : Window
     }
 
     private void Add(HubPage p) => _pages.Add(p);
+
+    /// <summary>Desktop pages shown directly in the sidebar; the rest live in the folded «پیشرفته» section (and search).</summary>
+    private static readonly HashSet<string> EssentialDesktop = new() { "home", "theme", "topbar", "dock", "widgets", "fences", "launcher" };
 
     private HubPage? Find(string id) => _pages.FirstOrDefault(p => p.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
 
@@ -468,7 +495,8 @@ public sealed class MainHubWindow : Window
             var links = new StackPanel();
             if (members.Count > 1)
             {
-                var section = new Expander { Header = header, Content = links, IsExpanded = false };
+                // Main sections start open so every feature is visible at a glance; only the advanced desktop list is folded.
+                var section = new Expander { Header = header, Content = links, IsExpanded = g.Id != "advanced" };
                 _sections[g.Id] = section;
                 _navPanel.Children.Add(section);
             }
@@ -522,7 +550,7 @@ public sealed class MainHubWindow : Window
         foreach (var header in _groupHeaders.Values) header.Visibility = vis;
         if (persist && SettingsService.Current.HubSidebarCollapsed != collapsed)
             SettingsService.Update(x => x.HubSidebarCollapsed = collapsed);
-        foreach (var section in _sections.Values) section.IsExpanded = collapsed || section == _sections.GetValueOrDefault(Find(_currentId)?.Group ?? "");
+        foreach (var (gid, section) in _sections) section.IsExpanded = collapsed || gid != "advanced" || gid == Find(_currentId)?.Group;
         foreach (var p in _pages)
             if (p.Nav?.Content is Grid g)
             {
@@ -705,6 +733,9 @@ public sealed class MainHubWindow : Window
     private FrameworkElement BuildHelpPage()
     {
         var stack = new StackPanel();
+        var tour = BuildTutorial();
+        tour.Margin = new Thickness(0, 0, 0, 12);
+        stack.Children.Add(tour);
         var guide = HubCardPanel(out var g, "راهنمای کامل فارسی", "همه امکانات نگارخانه قدم‌به‌قدم با تصویر: پیش‌نمایش‌ها، منوی دایره‌ای، ضبط صفحه، استودیو پوشه و استودیو دسکتاپ.");
         g.Children.Add(ActionButton("باز کردن راهنما در مرورگر", "", () =>
         {
@@ -747,6 +778,186 @@ public sealed class MainHubWindow : Window
         return stack;
     }
 
+    // ---------------------------------------------------------------- drag & drop
+
+    /// <summary>Files dropped anywhere on the window: a short menu of the actions that apply to them.</summary>
+    private void OnFilesDropped(object sender, DragEventArgs e)
+    {
+        if (e.Data.GetData(DataFormats.FileDrop) is not string[] dropped) return;
+        // Pages that take drops themselves (organize, rename, …) mark the event handled before it bubbles here.
+        if (e.Handled) return;
+        var files = dropped.Where(f => File.Exists(f) || Directory.Exists(f)).Take(500).ToArray();
+        if (files.Length == 0) return;
+        e.Handled = true;
+
+        var menu = new ContextMenu { FlowDirection = FlowDirection.RightToLeft, Placement = PlacementMode.MousePoint };
+        var header = new MenuItem { Header = $"{files.Length.ToString().ToPersianDigits()} مورد — چه کنم؟", IsEnabled = false, FontWeight = FontWeights.SemiBold };
+        menu.Items.Add(header);
+        menu.Items.Add(new Separator());
+        int shown = 0;
+        foreach (var (action, label) in new[]
+        {
+            ("compress:smart", "کم‌حجم‌سازی هوشمند"), ("compress:tg", "کم‌حجم برای تلگرام"), ("mp4", "تبدیل به MP4"), ("mp3", "استخراج صدا (MP3)"),
+            ("jpg", "تبدیل به JPG"), ("webp", "تبدیل به WEBP"), ("watermark", "واترمارک"), ("pdf", "ساخت PDF از تصاویر"),
+            ("pdfmerge", "ادغام PDFها"), ("strip", "حذف اطلاعات مکان (EXIF)"), ("zip", "فشرده‌سازی ZIP")
+        })
+        {
+            bool applies;
+            try { applies = ConverterService.IsApplicable(files, action); } catch { applies = false; }
+            if (!applies) continue;
+            var item = new MenuItem { Header = label };
+            string a = action;
+            item.Click += (_, _) =>
+            {
+                try { if (MediaActions.Start(a, files) != null) Notifier.Show($"«{label}» در صف کارها قرار گرفت."); }
+                catch (Exception ex) { AppLog.Error("Hub drop action failed", ex); }
+            };
+            menu.Items.Add(item);
+            shown++;
+        }
+        if (shown == 0) menu.Items.Add(new MenuItem { Header = "کاری برای این نوع فایل در دسترس نیست", IsEnabled = false });
+        menu.Items.Add(new Separator());
+        var shelf = new MenuItem { Header = "باز کردن قفسهٔ موقت" };
+        shelf.Click += (_, _) => _actions.OpenShelf?.Invoke();
+        menu.Items.Add(shelf);
+        menu.IsOpen = true;
+    }
+
+    // ---------------------------------------------------------------- tutorial
+
+    private sealed record TourStep(string Image, string Title, string Body, string? PageId, string Tip);
+
+    private static readonly TourStep[] Tour =
+    {
+        new("dashboard-guide", "خوش آمدید به نگارخانه", "همهٔ امکانات در نوار کناری سمت راست دسته‌بندی شده‌اند. اگر چیزی را پیدا نکردید، Ctrl+F بزنید و اسمش را بنویسید؛ مثلاً «داک» یا «واترمارک».", "home", "نوار کناری با Ctrl+B جمع و باز می‌شود."),
+        new("preview-word", "پیش‌نمایش کنار موس", "موس را روی ویدیو، عکس، Word، Excel، PDF یا پوشه در Explorer نگه دارید؛ بدون باز کردن فایل، محتوایش کنار موس نمایش داده می‌شود.", "files.preview", "تأخیر و اندازهٔ پنجره در همین بخش قابل تنظیم است."),
+        new("dashboard-converter", "تبدیل و کم‌حجم‌سازی", "فایل را با Ctrl بکشید تا منوی دایره‌ای باز شود، یا از راست‌کلیک Explorer گزینهٔ «نگارخانه» را بزنید. همه چیز آفلاین انجام می‌شود.", "files.convert", "پریست‌های خودتان را در «واترمارک و ابزارهای رسانه» بسازید."),
+        new("dashboard-organize", "مرتب‌سازی هوشمند", "پوشهٔ شلوغی مثل Downloads را انتخاب کنید؛ پیش از جابه‌جایی پیش‌نمایش می‌بینید و هر وقت خواستید همه چیز برمی‌گردد.", "files.organize", "حالت خودکار پوشه را همیشه مرتب نگه می‌دارد."),
+        new("recorder", "ضبط صفحه و اسکرین‌شات", "کل صفحه، یک ناحیه یا یک پنجره را با صدا ضبط کنید. Ctrl+Alt+R شروع/توقف و Ctrl+Alt+S اسکرین‌شات است.", "capture.recorder", "نمایش کلیک‌ها برای ویدیوی آموزشی عالی است."),
+        new("folder-studio", "استودیو پوشه", "به پوشه‌ها آیکون دلخواه بدهید یا پوشه‌های خصوصی را با رمز AES-256 قفل کنید.", "folders.studio", "رمز را جایی یادداشت کنید؛ بدون آن پوشه باز نمی‌شود."),
+        new("studio-home", "محیط دسکتاپ", "با یک کلیک یک تم کامل (نوار بالا، داک، ویجت و پس‌زمینه) را روشن کنید. دکمهٔ «بازگردانی دسکتاپ ویندوز» پایین نوار کناری همیشه همه چیز را برمی‌گرداند.", "desktop.home", "تنظیمات جزئی‌تر در بخش «دسکتاپ · پیشرفته» است."),
+        new("widgets-preview", "ویجت‌ها", "تقویم شمسی، اوقات شرعی، آب‌وهوا و شعر روز را روی دسکتاپ بگذارید و با موس جابه‌جا کنید.", "desktop.widgets", "ظاهر شیشه‌ای را از همین بخش روشن کنید."),
+        new("studio-dock", "داک و جستجوی سریع", "برنامه‌های پرکاربرد را در داک پین کنید و با Ctrl+Alt+Space هر برنامه یا فایلی را سریع پیدا کنید.", "desktop.dock", "روی هر آیکون داک راست‌کلیک کنید."),
+    };
+
+    private static ImageSource? TourImage(string name)
+    {
+        try
+        {
+            var bmp = new BitmapImage();
+            bmp.BeginInit();
+            bmp.UriSource = new Uri($"pack://application:,,,/Shamsa;component/docs/images/guide/{name}.png");
+            bmp.CacheOption = BitmapCacheOption.OnLoad;
+            bmp.DecodePixelWidth = 1100;
+            bmp.EndInit();
+            bmp.Freeze();
+            return bmp;
+        }
+        catch { return null; }
+    }
+
+    /// <summary>In-app visual tour: big screenshot, short text, step dots, previous/next and a «try it» jump.</summary>
+    private FrameworkElement BuildTutorial()
+    {
+        int index = 0;
+        var card = HubCardPanel(out var body, "آموزش تصویری قدم‌به‌قدم");
+        var grid = new Grid { Margin = new Thickness(0, 8, 0, 0) };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 240 });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.4, GridUnitType.Star) });
+
+        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        var counter = new TextBlock { FontSize = 12, FontWeight = FontWeights.SemiBold };
+        counter.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+        var title = new TextBlock { FontSize = 21, FontWeight = FontWeights.Bold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 8) };
+        var desc = new TextBlock { FontSize = 14, LineHeight = 24, TextWrapping = TextWrapping.Wrap };
+        var tip = new TextBlock { FontSize = 12.5, LineHeight = 20, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0) };
+        tip.SetResourceReference(TextBlock.ForegroundProperty, "GoldBrush");
+        var dots = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 16, 0, 12) };
+        var nav = new WrapPanel();
+        var prev = new Button { Content = "قبلی", Padding = new Thickness(14, 7, 14, 7), Margin = new Thickness(0, 0, 8, 8) };
+        var next = new Button { Content = "بعدی", Padding = new Thickness(18, 7, 18, 7), Margin = new Thickness(0, 0, 8, 8) };
+        TryStyle(next, "AccentButton");
+        var tryIt = new Button { Content = "امتحانش کن ←", Padding = new Thickness(14, 7, 14, 7), Margin = new Thickness(0, 0, 8, 8) };
+        TryStyle(tryIt, "GoldButton");
+        nav.Children.Add(prev);
+        nav.Children.Add(next);
+        nav.Children.Add(tryIt);
+        foreach (var e in new UIElement[] { counter, title, desc, tip, dots, nav }) text.Children.Add(e);
+        grid.Children.Add(text);
+
+        var image = new Image { Stretch = Stretch.Uniform, MaxHeight = 380 };
+        RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
+        var frame = new Border { CornerRadius = new CornerRadius(12), ClipToBounds = true, Child = image, BorderThickness = new Thickness(1), Cursor = Cursors.Hand, ToolTip = "برای قدم بعد کلیک کنید" };
+        frame.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
+        Grid.SetColumn(frame, 2);
+        grid.Children.Add(frame);
+        body.Children.Add(grid);
+
+        void Show(int i)
+        {
+            index = (i + Tour.Length) % Tour.Length;
+            var s = Tour[index];
+            counter.Text = $"قدم {(index + 1).ToString().ToPersianDigits()} از {Tour.Length.ToString().ToPersianDigits()}";
+            title.Text = s.Title;
+            desc.Text = s.Body;
+            tip.Text = "نکته: " + s.Tip;
+            image.Source = TourImage(s.Image);
+            frame.Visibility = image.Source == null ? Visibility.Collapsed : Visibility.Visible;
+            prev.IsEnabled = index > 0;
+            next.Content = index == Tour.Length - 1 ? "از اول" : "بعدی";
+            tryIt.Visibility = s.PageId is null or "home" ? Visibility.Collapsed : Visibility.Visible;
+            dots.Children.Clear();
+            for (int d = 0; d < Tour.Length; d++)
+            {
+                int target = d;
+                var dot = new Border { Width = d == index ? 22 : 8, Height = 8, CornerRadius = new CornerRadius(4), Margin = new Thickness(0, 0, 6, 0), Cursor = Cursors.Hand };
+                dot.SetResourceReference(Border.BackgroundProperty, d == index ? "AccentBrush" : "BorderBrush");
+                dot.MouseLeftButtonUp += (_, _) => Show(target);
+                dots.Children.Add(dot);
+            }
+            FadeIn(grid);
+        }
+
+        prev.Click += (_, _) => Show(index - 1);
+        next.Click += (_, _) => Show(index + 1);
+        frame.MouseLeftButtonUp += (_, _) => Show(index + 1);
+        tryIt.Click += (_, _) => { if (Tour[index].PageId is { } id) Navigate(id); };
+        card.Focusable = true;
+        card.KeyDown += (_, e) =>
+        {
+            // RTL: the left arrow moves forward.
+            if (e.Key == Key.Left) { Show(index + 1); e.Handled = true; }
+            else if (e.Key == Key.Right) { Show(index - 1); e.Handled = true; }
+        };
+        Show(0);
+        return card;
+    }
+
+    private FrameworkElement BuildQueuePage()
+    {
+        var stack = new StackPanel();
+        var q = HubCardPanel(out var qb, "صف کارهای رسانه", "تبدیل، کم‌حجم‌سازی و واترمارک‌ها پشت سر هم اجرا می‌شوند؛ پیشرفت، لغو و باز کردن پوشهٔ خروجی در پنجرهٔ صف است.");
+        qb.Children.Add(ActionButton("نمایش صف کارها", "\uE9D5", JobQueueWindow.ShowQueue, "AccentButton"));
+        q.Margin = new Thickness(0, 0, 0, 12);
+        stack.Children.Add(q);
+        var phone = HubCardPanel(out var pb, "ارسال و دریافت با گوشی", "فقط در شبکهٔ خانگی یا کاری مطمئن استفاده کنید؛ ذخیرهٔ هر فایل دریافتی تأیید شما را می‌خواهد.");
+        var row = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+        row.Children.Add(ActionButton("ارسال فایل به گوشی", "\uE8EA", PhoneWindow.Pick, "GoldButton"));
+        row.Children.Add(ActionButton("دریافت از گوشی", "\uE896", () => PhoneWindow.Open([])));
+        pb.Children.Add(row);
+        phone.Margin = new Thickness(0, 0, 0, 12);
+        stack.Children.Add(phone);
+        var tools = HubCardPanel(out var tb, "ابزارهای شناور", "پنل سریع (ساعت، کارها، تمرکز) و قفسهٔ موقت برای جمع کردن فایل‌ها از چند پوشه.");
+        var trow = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+        trow.Children.Add(ActionButton("پنل سریع", "\uE945", QuickPanel.Open));
+        trow.Children.Add(ActionButton("قفسهٔ موقت", "\uE7B8", _actions.OpenShelf));
+        trow.Children.Add(ActionButton("جستجوی سریع", "\uE721", DesktopFeature.ShowLauncher));
+        tb.Children.Add(trow);
+        stack.Children.Add(tools);
+        return stack;
+    }
+
     // ---------------------------------------------------------------- home
 
     private FrameworkElement BuildHome()
@@ -756,14 +967,24 @@ public sealed class MainHubWindow : Window
         var d = DesktopSettingsStore.Current;
 
         // quick actions
+        // first-run style welcome: one obvious next step instead of a wall of buttons
+        var welcome = HubCardPanel(out var wb, "تازه‌وارد هستید؟", "در چند قدم تصویری با همهٔ امکانات آشنا شوید؛ هر قدم دکمهٔ «امتحانش کن» دارد که مستقیم همان بخش را باز می‌کند.");
+        var wrow = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+        wrow.Children.Add(ActionButton("شروع آموزش تصویری", "\uE768", () => Navigate("help"), "GoldButton"));
+        wrow.Children.Add(ActionButton("جستجو در همه بخش‌ها (Ctrl+F)", "\uE721", () => { if (_collapsed) SetCollapsed(false); _search.Focus(); }));
+        wb.Children.Add(wrow);
+        welcome.Margin = new Thickness(0, 0, 0, 14);
+        root.Children.Add(welcome);
+
+        var quickTitle = new TextBlock { Text = "کارهای پرتکرار", FontSize = 14, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 8) };
+        quickTitle.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+        root.Children.Add(quickTitle);
         var quick = new WrapPanel { Margin = new Thickness(0, 0, 0, 14) };
-        quick.Children.Add(ActionButton("پنل سریع", "", QuickPanel.Open, "GoldButton"));
-        quick.Children.Add(ActionButton("ارسال به گوشی", "", PhoneWindow.Pick));
-        quick.Children.Add(ActionButton("دریافت از گوشی", "", () => PhoneWindow.Open([])));
-        quick.Children.Add(ActionButton("اسکرین‌شات", "", () => RecorderFeature.TakeScreenshot()));
-        quick.Children.Add(ActionButton("شروع سریع دسکتاپ", "", () => Navigate("desktop.home")));
-        quick.Children.Add(ActionButton("جستجوی سریع", "", DesktopFeature.ShowLauncher));
-        quick.Children.Add(ActionButton("مرتب‌سازی Downloads الان", "", _actions.OrganizeDownloadsNow));
+        quick.Children.Add(ActionButton("اسکرین‌شات", "\uE722", () => RecorderFeature.TakeScreenshot(), "AccentButton"));
+        quick.Children.Add(ActionButton("ارسال به گوشی", "\uE8EA", PhoneWindow.Pick));
+        quick.Children.Add(ActionButton("واترمارک", "\uE91B", () => Navigate("files.media")));
+        quick.Children.Add(ActionButton("مرتب‌سازی Downloads", "\uE8CB", _actions.OrganizeDownloadsNow));
+        quick.Children.Add(ActionButton("پنل سریع", "\uE945", QuickPanel.Open));
         root.Children.Add(quick);
 
         var cards = new UniformGrid { Columns = 3 };
@@ -782,7 +1003,8 @@ public sealed class MainHubWindow : Window
             autoReady ? s.AutoOrganizeEnabled : null, autoReady ? v => SettingsService.Update(x => x.AutoOrganizeEnabled = v) : null, "files.organize"));
         cards.Children.Add(FeatureCard("", "شخصی‌سازی ویندوز", "آیکون‌ها، این رایانه، تصویر زمینه و…", null, null, "personalize"));
         cards.Children.Add(FeatureCard("", "به‌روزرسانی", UpdateStatus(), null, null, "settings"));
-        cards.Children.Add(FeatureCard("", "راهنما", "آموزش تصویری همه امکانات", null, null, "help"));
+        cards.Children.Add(FeatureCard("\uE91B", "واترمارک حرفه‌ای", MediaActions.IsWatermarkConfigured ? "آماده · جابه‌جایی با موس" : "متن یا لوگو را تنظیم کنید", null, null, "files.media"));
+        cards.Children.Add(FeatureCard("\uE768", "آموزش تصویری", "قدم‌به‌قدم با تصویر و «امتحانش کن»", null, null, "help"));
         root.Children.Add(cards);
         return root;
     }

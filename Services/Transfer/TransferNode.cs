@@ -161,6 +161,31 @@ internal sealed class TransferNode : IAsyncDisposable
         }
         catch (OperationCanceledException) { if (!res.HasStarted) res.StatusCode = 409; }
         catch (JsonException) { if (!res.HasStarted) res.StatusCode = 400; }
+        catch (Microsoft.AspNetCore.Http.BadHttpRequestException e) { if (!res.HasStarted) res.StatusCode = e.StatusCode; }
+    }
+
+    const long MaxJsonBody = 1024 * 1024;
+    const int MaxPeers = 64;
+    readonly Dictionary<IPAddress, (int Failures, DateTime Until)> _pinFailures = new();
+
+    static bool rest_IsUpload(string path, string prefix) => path.Length > prefix.Length && path[prefix.Length..] == "upload";
+
+    /// <summary>Checks the optional receive PIN in constant time; five wrong tries lock that address out for a minute.</summary>
+    bool PinAccepted(string? given, IPAddress remote)
+    {
+        string pin = TransferSettings.Current.ReceivePin ?? "";
+        if (pin.Length == 0) return true;
+        lock (_pinFailures)
+        {
+            if (_pinFailures.TryGetValue(remote, out var f) && f.Failures >= 5 && DateTime.UtcNow < f.Until) return false;
+            bool ok = given != null && CryptographicOperations.FixedTimeEquals(
+                System.Text.Encoding.UTF8.GetBytes(given), System.Text.Encoding.UTF8.GetBytes(pin));
+            if (ok) { _pinFailures.Remove(remote); return true; }
+            if (_pinFailures.Count > 256) _pinFailures.Clear();
+            int n = (_pinFailures.TryGetValue(remote, out f) ? f.Failures : 0) + 1;
+            _pinFailures[remote] = (n, DateTime.UtcNow.AddMinutes(1));
+            return false;
+        }
     }
 
     async Task HandleApi(HttpContext c, string path, IPAddress remote, CancellationToken ct)
@@ -168,6 +193,9 @@ internal sealed class TransferNode : IAsyncDisposable
         var req = c.Request;
         var res = c.Response;
         var op = path[(path.LastIndexOf('/') + 1)..];
+        // Small JSON requests must stay small; only "upload" streams a file body.
+        if (op != "upload" && c.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
+            limit.MaxRequestBodySize = MaxJsonBody;
         switch (req.Method, op)
         {
             case ("GET", "info"):
@@ -184,6 +212,7 @@ internal sealed class TransferNode : IAsyncDisposable
             {
                 var body = await JsonSerializer.DeserializeAsync<PrepareUploadRequest>(req.Body, TransferProtocol.Json, ct);
                 if (body == null) { res.StatusCode = 400; return; }
+                if (!PinAccepted(req.Query["pin"], remote)) { res.StatusCode = 401; return; }
                 if (body.Info.Fingerprint is { Length: > 0 } fp && fp != Fingerprint)
                     AddPeer(body.Info, remote, body.Info.Port ?? TransferProtocol.DefaultPort, body.Info.Protocol ?? "https");
                 var (status, answer) = await Receiver.PrepareAsync(body, remote, false, ct);
@@ -211,6 +240,10 @@ internal sealed class TransferNode : IAsyncDisposable
         var res = c.Response;
         var prefix = "/" + WebToken + "/";
         if (!path.StartsWith(prefix, StringComparison.Ordinal)) { res.StatusCode = 404; return; }
+        // DNS-rebinding guard: the page is only ever opened through an IP address (the QR code), never a host name.
+        if (!IPAddress.TryParse(req.Host.Host, out _)) { res.StatusCode = 404; return; }
+        if (c.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } webLimit && !rest_IsUpload(path, prefix))
+            webLimit.MaxRequestBodySize = MaxJsonBody;
         var rest = path[prefix.Length..];
         res.Headers["Referrer-Policy"] = "no-referrer";
         res.Headers["Content-Security-Policy"] = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; frame-ancestors 'none'";
@@ -259,7 +292,8 @@ internal sealed class TransferNode : IAsyncDisposable
 
     void AddPeer(DeviceInfo info, IPAddress address, int port, string protocol)
     {
-        if (string.IsNullOrEmpty(info.Fingerprint) || info.Fingerprint == Fingerprint) return;
+        if (string.IsNullOrEmpty(info.Fingerprint) || info.Fingerprint == Fingerprint || info.Fingerprint.Length > 128) return;
+        if (_peers.Count >= MaxPeers && !_peers.ContainsKey(info.Fingerprint)) return; // a flood of fake devices cannot grow the list
         if (port is <= 0 or > 65535 || protocol is not ("http" or "https")) return;
         var alias = string.IsNullOrWhiteSpace(info.Alias) ? "دستگاه" : info.Alias.Trim();
         var peer = new Peer(info.Fingerprint, alias[..Math.Min(alias.Length, 60)], info.DeviceModel, TransferProtocol.NormalizeType(info.DeviceType), address, port, protocol);

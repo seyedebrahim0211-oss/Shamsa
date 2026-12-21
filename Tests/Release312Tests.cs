@@ -314,6 +314,16 @@ public class Release312Tests : IDisposable
         Assert.DoesNotContain(@"C:\", graph);
         Assert.Contains("0:a?", args);
 
+        // Free (mouse-placed) position: fractions inside the safe margin, custom colour, no shadow.
+        var custom = new ConverterService.WatermarkSpec(null, "wm.txt", "font.ttf", ConverterService.WatermarkCustomPosition, 80, 16,
+            TextX: 0.25, TextY: 0.5, TextColorHex: "#E5B85B", Shadow: false);
+        string cg = string.Join(" ", ConverterService.BuildWatermarkArguments("a.mp4", "b.mp4", custom, 1920, isVideo: true));
+        Assert.Contains("x=58+(w-tw-2*58)*0.25", cg);
+        Assert.Contains("y=58+(h-th-2*58)*0.5", cg);
+        Assert.Contains("fontcolor=0xE5B85B@0.8", cg);
+        Assert.DoesNotContain("shadowcolor", cg);
+        Assert.False(ConverterService.IsHexColor("red;x"));
+
         var burn = ConverterService.BuildSubtitleArguments("a.mp4", "a_sub.mp4", "sub.srt", burn: true, SubtitleTools.ForceStyle("std", 22, "#FFFFFF"));
         Assert.Contains(burn, x => x.StartsWith("subtitles=sub.srt:fontsdir=fonts:force_style='FontName=Vazirmatn"));
         var softMp4 = ConverterService.BuildSubtitleArguments("a.mp4", "a_sub.mp4", "sub.srt", burn: false, "");

@@ -11,7 +11,7 @@
     <AssemblyName>Shamsa</AssemblyName>
     <RootNamespace>Shamsa</RootNamespace>
     <ApplicationIcon>Assets\Shamsa.ico</ApplicationIcon>
-    <Version>3.15.0</Version>
+    <Version>3.16.0</Version>
     <Authors>Negarkhaneh Contributors</Authors>
     <Product>نگارخانه (Negarkhaneh)</Product>
     <Description>نگارخانه (Negarkhaneh) — شخصی‌سازی کامل ویندوز، محیط دسکتاپ، ضبط صفحه، استودیوی پوشه و پیش‌نمایش هوشمند فایل‌ها</Description>
@@ -28,6 +28,8 @@
     <None Update="Assets\Wallpapers\*.jpg" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Resource Include="Assets\Shamsa.ico" />
     <Resource Include="Assets\Shamsa-logo.png" />
+    <!-- Screenshots for the in-app visual tutorial (Help page). -->
+    <Resource Include="docs\images\guide\*.png" />
     <!-- Vazirmatn (SIL OFL 1.1) embedded so the Persian UI renders identically everywhere. -->
     <Resource Include="Assets\Fonts\*.ttf" />
     <None Include="Assets\Fonts\FONTS-LICENSE.md" CopyToOutputDirectory="PreserveNewest" />
@@ -37,6 +39,8 @@
   <ItemGroup>
     <Compile Remove="Tests\**" />
     <Compile Remove="sdk\**" />
+    <Compile Remove="tools\**" />
+    <None Remove="tools\**" />
     <EmbeddedResource Remove="Tests\**" />
     <None Remove="Tests\**" />
     <Page Remove="Tests\**" />

@@ -21,8 +21,35 @@ public sealed class MediaToolsSettingsWindow : Window
     private readonly StackPanel _editor = new();
     private CustomPreset? _editing;
 
+    private static MediaToolsSettingsWindow? _hosted;
+
+    /// <summary>Dialog owner: the hub when the tabs are hosted there, otherwise this window.</summary>
+    private Window DlgOwner => Window.GetWindow(_tabs) ?? this;
+
+    /// <summary>The tabs as a page of the main hub (the window itself is never shown).</summary>
+    public static FrameworkElement CreateHosted()
+    {
+        _hosted = new MediaToolsSettingsWindow();
+        var root = (FrameworkElement)_hosted.Content;
+        _hosted.Content = null;
+        return root;
+    }
+
+    /// <summary>Selects a tab of the hosted page (no-op before it was created).</summary>
+    public static void SelectHostedTab(int tab)
+    {
+        if (_hosted != null) _hosted._tabs.SelectedIndex = Math.Clamp(tab, 0, _hosted._tabs.Items.Count - 1);
+    }
+
+    /// <summary>Opens the media tools inside the main hub when it is available, else as a window.</summary>
     public static void ShowSettings(int tab = TabPresets)
     {
+        if (MainHubWindow.Opener is { } open)
+        {
+            open("files.media");
+            SelectHostedTab(tab);
+            return;
+        }
         if (_instance == null)
         {
             _instance = new MediaToolsSettingsWindow();
@@ -36,8 +63,8 @@ public sealed class MediaToolsSettingsWindow : Window
     private MediaToolsSettingsWindow()
     {
         Title = "تنظیمات ابزارهای رسانه — نگارخانه";
-        Width = 760;
-        Height = 640;
+        Width = 1100;
+        Height = 720;
         MinWidth = 620;
         MinHeight = 520;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -118,7 +145,7 @@ public sealed class MediaToolsSettingsWindow : Window
     private void DeletePreset()
     {
         if (_editing == null) return;
-        if (MessageBox.Show(this, $"پریست «{_editing.Name}» حذف شود؟", "حذف پریست", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        if (MessageBox.Show(DlgOwner, $"پریست «{_editing.Name}» حذف شود؟", "حذف پریست", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
         _presets.Remove(_editing);
         RefreshPresetList(_presets.FirstOrDefault());
         SavePresets();
@@ -203,7 +230,7 @@ public sealed class MediaToolsSettingsWindow : Window
     {
         if (_presets.Count == 0) { Notifier.Show("پریستی برای خروجی گرفتن نیست."); return; }
         var dlg = new SaveFileDialog { Filter = "پریست نگارخانه (*.negarpreset)|*.negarpreset", FileName = "Negarkhaneh-presets.negarpreset" };
-        if (dlg.ShowDialog(this) != true) return;
+        if (dlg.ShowDialog(DlgOwner) != true) return;
         File.WriteAllText(dlg.FileName, PresetFile.Serialize(_presets));
         Notifier.Show($"{_presets.Count} پریست ذخیره شد.", dlg.FileName);
     }
@@ -211,7 +238,7 @@ public sealed class MediaToolsSettingsWindow : Window
     private void ImportPresets()
     {
         var dlg = new OpenFileDialog { Filter = "پریست نگارخانه (*.negarpreset)|*.negarpreset|JSON|*.json" };
-        if (dlg.ShowDialog(this) != true) return;
+        if (dlg.ShowDialog(DlgOwner) != true) return;
         try
         {
             var imported = PresetFile.Deserialize(File.ReadAllText(dlg.FileName), _presets.Select(p => p.Id));
@@ -222,55 +249,13 @@ public sealed class MediaToolsSettingsWindow : Window
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, "این فایل پریست معتبر نیست: " + ex.Message, "ورود پریست", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(DlgOwner, "این فایل پریست معتبر نیست: " + ex.Message, "ورود پریست", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
     // ------------------------------------------------------------------ watermark
 
-    private UIElement BuildWatermarkTab()
-    {
-        var s = SettingsService.Current;
-        var panel = new StackPanel();
-        panel.Children.Add(ToolUi.Label("گزینهٔ «واترمارک» در منوی ابزار بیشترِ ویدیو و تصویر از این تنظیمات استفاده می‌کند. متن با قلم وزیرمتن و درست (راست‌به‌چپ) نوشته می‌شود.", 12.5, ToolUi.Muted));
-        var text = ToolUi.Input(s.WatermarkText);
-        var logo = ToolUi.Input(s.WatermarkImagePath);
-        logo.FlowDirection = FlowDirection.LeftToRight;
-        var browse = Small("انتخاب…", (_, _) =>
-        {
-            var dlg = new OpenFileDialog { Filter = "تصویر (PNG شفاف پیشنهاد می‌شود)|*.png;*.webp;*.jpg;*.jpeg" };
-            if (dlg.ShowDialog(this) == true) logo.Text = dlg.FileName;
-        });
-        var logoRow = new DockPanel();
-        DockPanel.SetDock(browse, Dock.Left);
-        logoRow.Children.Add(browse);
-        logoRow.Children.Add(logo);
-        var pos = ToolUi.Combo(new[] { "بالا چپ", "بالا راست", "پایین چپ", "پایین راست", "وسط" }, s.WatermarkPosition);
-        var opacity = new Slider { Minimum = 10, Maximum = 100, Value = s.WatermarkOpacity, Width = 220, HorizontalAlignment = HorizontalAlignment.Left };
-        var size = new Slider { Minimum = 4, Maximum = 50, Value = s.WatermarkSizePercent, Width = 220, HorizontalAlignment = HorizontalAlignment.Left };
-
-        panel.Children.Add(ToolUi.Row("متن", text));
-        panel.Children.Add(ToolUi.Row("لوگو", logoRow));
-        panel.Children.Add(ToolUi.Row("جایگاه", pos));
-        panel.Children.Add(ToolUi.Row("شفافیت", opacity));
-        panel.Children.Add(ToolUi.Row("اندازه (٪ عرض)", size));
-        var save = ToolUi.Button("ذخیره", primary: true, (_, _) =>
-        {
-            SettingsService.Update(st =>
-            {
-                st.WatermarkText = text.Text.Trim();
-                st.WatermarkImagePath = logo.Text.Trim();
-                st.WatermarkPosition = Math.Max(0, pos.SelectedIndex);
-                st.WatermarkOpacity = (int)opacity.Value;
-                st.WatermarkSizePercent = (int)size.Value;
-            });
-            Notifier.Show("تنظیمات واترمارک ذخیره شد.");
-        });
-        save.HorizontalAlignment = HorizontalAlignment.Left;
-        save.Margin = new Thickness(0, 14, 0, 0);
-        panel.Children.Add(save);
-        return panel;
-    }
+    private static UIElement BuildWatermarkTab() => new WatermarkEditor { MinHeight = 520 };
 
     // ------------------------------------------------------------------ subtitles
 
@@ -347,7 +332,7 @@ public sealed class MediaToolsSettingsWindow : Window
             OcrService.PersianAvailable ? ToolUi.Success : ToolUi.Muted));
 
         panel.Children.Add(Header("آینهٔ به‌روزرسانی"));
-        panel.Children.Add(ToolUi.Label("اگر گیت‌هاب در شبکهٔ شما کند یا مسدود است، آدرس HTTPS پوشه‌ای را بدهید که فایل‌های update.json، SHA256SUMS.txt و فایل‌های نصب یک انتشار در آن کپی شده‌اند. " +
+        panel.Children.Add(ToolUi.Label("اگر گیت‌هاب در شبکهٔ شما کند یا مسدود است، آدرس HTTPS پوشه‌ای را بدهید که فایل‌های update.json، SHA256SUMS.txt، SHA256SUMS.txt.sig و فایل‌های نصب یک انتشار در آن کپی شده‌اند. " +
             "فایل نصب همیشه با هش SHA-256 بررسی می‌شود و اگر برنامهٔ فعلی امضای دیجیتال داشته باشد، امضای نسخهٔ جدید هم باید با آن یکی باشد.", 12, ToolUi.Muted));
         var mirror = ToolUi.Input(s.UpdateMirrorUrl);
         mirror.FlowDirection = FlowDirection.LeftToRight;

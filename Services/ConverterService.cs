@@ -774,7 +774,23 @@ public sealed class ConverterService
     }
 
     /// <summary>Settings of one watermark run (logo image and/or text drawn with Vazirmatn).</summary>
-    public sealed record WatermarkSpec(string? LogoPath, string? TextFileName, string? FontFileName, int Position, int Opacity, int SizePercent);
+    public sealed record WatermarkSpec(string? LogoPath, string? TextFileName, string? FontFileName, int Position, int Opacity, int SizePercent,
+        double LogoX = 1, double LogoY = 1, double TextX = 1, double TextY = 0.86, int TextSizePercent = 0, string TextColorHex = "#FFFFFF", bool Shadow = true);
+
+    /// <summary>Position 5: logo and text are placed freely (fractions of the free space inside the safe margin; 0.5 = centre).</summary>
+    public const int WatermarkCustomPosition = 5;
+
+    public static bool IsHexColor(string? s) =>
+        s is { Length: 7 } && s[0] == '#' && s.Skip(1).All(Uri.IsHexDigit);
+
+    /// <summary>Safe margin shared by the FFmpeg graph and the on-screen preview (3% of the width, at least 8 px).</summary>
+    public static int WatermarkMargin(int frameWidth) => Math.Max(8, (int)Math.Round(frameWidth * 0.03));
+
+    /// <summary>Text height in pixels for a frame width (same formula in the preview and the export).</summary>
+    public static int WatermarkFontSize(int frameWidth, int sizePercent, int textSizePercent) =>
+        Math.Max(14, (int)Math.Round(frameWidth * Math.Clamp(textSizePercent > 0 ? textSizePercent : sizePercent, 4, 50) / 400.0));
+
+    private static string Frac(double v) => Math.Clamp(double.IsFinite(v) ? v : 0.5, 0, 1).ToString("0.####", CultureInfo.InvariantCulture);
 
     /// <summary>
     /// Watermark arguments. Text and font are passed by file name relative to the working directory, so no
@@ -785,7 +801,7 @@ public sealed class ConverterService
         string outExt = Path.GetExtension(output).ToLowerInvariant();
         string inExt = Path.GetExtension(input).ToLowerInvariant();
         int w = frameWidth > 0 ? frameWidth : 1280;
-        int margin = Math.Max(8, (int)Math.Round(w * 0.03));
+        int margin = WatermarkMargin(w);
         double alpha = Math.Clamp(wm.Opacity, 10, 100) / 100.0;
         string a = alpha.ToString("0.##", CultureInfo.InvariantCulture);
         string m = margin.ToString(CultureInfo.InvariantCulture);
@@ -804,6 +820,7 @@ public sealed class ConverterService
             int logoW = Math.Max(16, (int)Math.Round(w * Math.Clamp(wm.SizePercent, 4, 50) / 100.0));
             var (x, y) = wm.Position switch
             {
+                WatermarkCustomPosition => ($"{m}+(main_w-overlay_w-2*{m})*{Frac(wm.LogoX)}", $"{m}+(main_h-overlay_h-2*{m})*{Frac(wm.LogoY)}"),
                 0 => (m, m),
                 1 => ($"main_w-overlay_w-{m}", m),
                 2 => (m, $"main_h-overlay_h-{m}"),
@@ -816,19 +833,27 @@ public sealed class ConverterService
         }
         if (!string.IsNullOrEmpty(wm.TextFileName) && !string.IsNullOrEmpty(wm.FontFileName))
         {
-            int fontSize = Math.Max(14, (int)Math.Round(w * Math.Clamp(wm.SizePercent, 4, 50) / 400.0));
-            int pos = logo ? (wm.Position is 0 or 2 ? wm.Position + 1 : wm.Position - 1) : wm.Position; // keep text beside the logo
-            if (logo && wm.Position == 4) pos = 3;
+            int fontSize = WatermarkFontSize(w, wm.SizePercent, wm.TextSizePercent);
+            int pos = wm.Position;
+            if (logo && pos != WatermarkCustomPosition)
+            {
+                pos = pos is 0 or 2 ? pos + 1 : pos - 1; // keep text beside the logo
+                if (wm.Position == 4) pos = 3;
+            }
             var (x, y) = pos switch
             {
+                WatermarkCustomPosition => ($"{m}+(w-tw-2*{m})*{Frac(wm.TextX)}", $"{m}+(h-th-2*{m})*{Frac(wm.TextY)}"),
                 0 => (m, m),
                 1 => ($"w-tw-{m}", m),
                 2 => (m, $"h-th-{m}"),
                 4 => ("(w-tw)/2", "(h-th)/2"),
                 _ => ($"w-tw-{m}", $"h-th-{m}")
             };
-            graph.Add($"{current}drawtext=fontfile={wm.FontFileName}:textfile={wm.TextFileName}:fontsize={fontSize}:fontcolor=white@{a}" +
-                      $":shadowcolor=black@{(alpha * 0.6).ToString("0.##", CultureInfo.InvariantCulture)}:shadowx=2:shadowy=2:x={x}:y={y}[tx]");
+            string color = IsHexColor(wm.TextColorHex) ? "0x" + wm.TextColorHex[1..] : "white";
+            string shadow = Math.Max(1, fontSize / 16).ToString(CultureInfo.InvariantCulture);
+            graph.Add($"{current}drawtext=fontfile={wm.FontFileName}:textfile={wm.TextFileName}:fontsize={fontSize}:fontcolor={color}@{a}" +
+                      (wm.Shadow ? $":shadowcolor=black@{(alpha * 0.6).ToString("0.##", CultureInfo.InvariantCulture)}:shadowx={shadow}:shadowy={shadow}" : "") +
+                      $":x={x}:y={y}[tx]");
             current = "[tx]";
         }
 
@@ -1392,7 +1417,8 @@ public sealed class ConverterService
                     if (logo == null && textFile == null)
                         return (false, "واترمارک تنظیم نشده است؛ متن یا لوگو را در تنظیمات ابزارهای رسانه وارد کنید.");
                     int width = streams.Width > 0 ? streams.Width : meta.Width;
-                    args = BuildWatermarkArguments(file, output, new WatermarkSpec(logo, textFile, fontFile, s.WatermarkPosition, s.WatermarkOpacity, s.WatermarkSizePercent),
+                    args = BuildWatermarkArguments(file, output, new WatermarkSpec(logo, textFile, fontFile, s.WatermarkPosition, s.WatermarkOpacity, s.WatermarkSizePercent,
+                            s.WatermarkLogoX, s.WatermarkLogoY, s.WatermarkTextX, s.WatermarkTextY, s.WatermarkTextSizePercent, s.WatermarkTextColorHex, s.WatermarkShadow),
                         width, FileKinds.IsVideo(file), opts.HardwareEncoder);
                 }
                 else

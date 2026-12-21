@@ -185,16 +185,11 @@ public partial class App
         dashboard.OpenFolderStudioRequested += () => OpenHub("folders.studio");
     }
 
-    private void AddFeatureTrayItems(System.Windows.Forms.ContextMenuStrip menu)
+    /// <summary>The tray menu's «دسکتاپ» sub-menu.</summary>
+    private void AddFeatureTrayItems(System.Windows.Forms.ToolStripItemCollection menu)
     {
-        menu.Items.Add("🎥 ضبط صفحه (Ctrl+Alt+R)", null, (_, _) => OpenHub("capture.recorder"));
-        menu.Items.Add("📸 اسکرین‌شات (Ctrl+Alt+S)", null, (_, _) => RecorderFeature.TakeScreenshot());
-        menu.Items.Add("🎨 استودیو پوشه: آیکون و قفل", null, (_, _) => OpenHub("folders.studio"));
-        menu.Items.Add("📋 صف کارهای رسانه", null, (_, _) => Views.JobQueueWindow.ShowQueue());
-        menu.Items.Add("⚙ ابزارهای رسانه: پریست‌ها، واترمارک، زیرنویس", null, (_, _) => Views.MediaToolsSettingsWindow.ShowSettings());
-        menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
-        menu.Items.Add("🖥 استودیو دسکتاپ (نوار بالا، داک، پنجره‌ها)", null, (_, _) => OpenHub("desktop.home"));
-        menu.Items.Add("🧩 ویجت‌ها و اوقات شرعی", null, (_, _) => OpenHub("desktop.widgets"));
+        menu.Add("🖥 استودیو دسکتاپ (نوار بالا، داک، پنجره‌ها)", null, (_, _) => OpenHub("desktop.home"));
+        menu.Add("🧩 ویجت‌ها و اوقات شرعی", null, (_, _) => OpenHub("desktop.widgets"));
         var layouts = new System.Windows.Forms.ToolStripMenuItem("چیدمان‌های شخصی");
         layouts.DropDownItems.Add("مدیریت چیدمان‌ها");
         layouts.DropDownOpening += (_, _) =>
@@ -208,11 +203,11 @@ public partial class App
             if (layouts.DropDownItems.Count > 0) layouts.DropDownItems.Add(new System.Windows.Forms.ToolStripSeparator());
             layouts.DropDownItems.Add("مدیریت چیدمان‌ها…", null, (_, _) => OpenHub("desktop.layouts"));
         };
-        menu.Items.Add(layouts);
-        menu.Items.Add("🖌 شخصی‌سازی ویندوز", null, (_, _) => OpenHub("personalize"));
+        menu.Add(layouts);
+        menu.Add("🖌 شخصی‌سازی ویندوز", null, (_, _) => OpenHub("personalize"));
         var l = DesktopSettingsStore.Current.Launcher;
-        menu.Items.Add($"🔍 جستجوی سریع ({GlobalHotkeyService.FormatShortcut(l.HotkeyModifiers, l.HotkeyKey)})", null, (_, _) => DesktopFeature.ShowLauncher());
-        menu.Items.Add("🎛 مرکز کنترل", null, (_, _) => DesktopEvents.RequestControlCenter());
-        menu.Items.Add("↺ بازگردانی دسکتاپ ویندوز", null, (_, _) => DesktopFeature.RestoreWindowsDesktop());
+        menu.Add($"🔍 جستجوی سریع ({GlobalHotkeyService.FormatShortcut(l.HotkeyModifiers, l.HotkeyKey)})", null, (_, _) => DesktopFeature.ShowLauncher());
+        menu.Add("🎛 مرکز کنترل", null, (_, _) => DesktopEvents.RequestControlCenter());
+        menu.Add("↺ بازگردانی دسکتاپ ویندوز", null, (_, _) => DesktopFeature.RestoreWindowsDesktop());
     }
 }

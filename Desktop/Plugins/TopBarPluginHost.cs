@@ -36,6 +36,12 @@ public sealed class PluginDefinition
     public PluginClick? OnClick { get; set; }
     public string Position { get; set; } = "right";
     [JsonIgnore] public string FileName { get; set; } = "";
+    /// <summary>SHA-256 of the plugin file; approval is tied to this exact content.</summary>
+    [JsonIgnore] public string ContentHash { get; set; } = "";
+    /// <summary>True when the plugin can start programs (command source, command/open click).</summary>
+    [JsonIgnore] public bool RunsPrograms =>
+        string.Equals(Source?.Type?.Trim(), "command", StringComparison.OrdinalIgnoreCase)
+        || (OnClick != null && !string.IsNullOrWhiteSpace(OnClick.Value));
     [JsonIgnore] public string? LoadError { get; set; }
 }
 
@@ -84,7 +90,9 @@ public sealed class TopBarPluginHost
                 PluginDefinition d;
                 try
                 {
-                    d = JsonSerializer.Deserialize<PluginDefinition>(File.ReadAllText(file), Json) ?? new PluginDefinition();
+                    string text = File.ReadAllText(file);
+                    d = JsonSerializer.Deserialize<PluginDefinition>(text, Json) ?? new PluginDefinition();
+                    d.ContentHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)));
                 }
                 catch (Exception ex) { d = new PluginDefinition { LoadError = ex.Message }; }
                 d.FileName = Path.GetFileName(file);
@@ -107,6 +115,8 @@ public sealed class TopBarPluginHost
             Directory.CreateDirectory(PluginsDir);
             File.WriteAllText(Path.Combine(PluginsDir, "uptime.json"), SampleUptime);
             File.WriteAllText(Path.Combine(PluginsDir, "local-ip.json"), SampleIp);
+            foreach (var sample in new[] { SampleUptime, SampleIp })
+                Trust(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(sample))));
         }
         catch (Exception ex) { AppLog.Warn("Plugins: samples not written: " + ex.Message); }
     }
@@ -164,6 +174,13 @@ public sealed class TopBarPluginHost
     private async Task RefreshAsync(PluginState st)
     {
         if (st.Busy || st.Definition.Source == null) return;
+        if (st.Definition.RunsPrograms && !IsTrusted(st.Definition))
+        {
+            st.Text = "⚠ تأیید لازم";
+            st.Error = "این افزونه برنامه اجرا می‌کند و هنوز تأیید نشده است؛ رویش کلیک کنید.";
+            Application.Current?.Dispatcher.BeginInvoke(() => Changed?.Invoke());
+            return;
+        }
         st.Busy = true;
         try
         {
@@ -290,6 +307,7 @@ public sealed class TopBarPluginHost
     /// <summary>Runs the plugin's click action.</summary>
     public static void Click(PluginDefinition d)
     {
+        if (d.RunsPrograms && !IsTrusted(d) && !AskTrust(d)) return;
         var c = d.OnClick;
         if (c == null || string.IsNullOrWhiteSpace(c.Value)) return;
         try
@@ -300,6 +318,47 @@ public sealed class TopBarPluginHost
                 Process.Start(new ProcessStartInfo(Environment.ExpandEnvironmentVariables(c.Value)) { UseShellExecute = true });
         }
         catch (Exception ex) { AppLog.Warn($"Plugin {d.Id} click: {ex.Message}"); }
+    }
+
+    // ------------------------------------------------------------------ trust
+
+    // Kept outside the plugins folder so a dropped-in plugin file cannot approve itself.
+    private static string TrustFile => Path.Combine(AppPaths.DataDir, "plugins-trusted.txt");
+    private static readonly object TrustGate = new();
+
+    public static bool IsTrusted(PluginDefinition d)
+    {
+        if (d.ContentHash.Length == 0) return false;
+        lock (TrustGate)
+        {
+            try { return File.Exists(TrustFile) && File.ReadAllLines(TrustFile).Contains(d.ContentHash, StringComparer.OrdinalIgnoreCase); }
+            catch (IOException) { return false; }
+        }
+    }
+
+    private static void Trust(string hash)
+    {
+        lock (TrustGate)
+        {
+            try { Directory.CreateDirectory(AppPaths.DataDir); File.AppendAllLines(TrustFile, new[] { hash }); }
+            catch (Exception ex) { AppLog.Warn("Plugins: trust not saved: " + ex.Message); }
+        }
+    }
+
+    /// <summary>Shows exactly what the plugin would run and remembers the answer for this file content.</summary>
+    public static bool AskTrust(PluginDefinition d)
+    {
+        var what = new List<string>();
+        if (string.Equals(d.Source?.Type?.Trim(), "command", StringComparison.OrdinalIgnoreCase)) what.Add("هر چند ثانیه: " + d.Source!.Value);
+        if (d.OnClick is { } c && !string.IsNullOrWhiteSpace(c.Value)) what.Add("با کلیک: " + c.Value);
+        string msg = $"افزونهٔ «{d.Title}» ({d.FileName}) می‌خواهد این برنامه‌ها را با دسترسی شما اجرا کند:\n\n{string.Join("\n", what)}\n\n" +
+                     "فقط اگر این فایل را خودتان ساخته‌اید یا به منبعش اطمینان دارید اجازه دهید. اگر فایل تغییر کند دوباره پرسیده می‌شود.";
+        var answer = MessageBox.Show(msg, "تأیید افزونه — نگارخانه", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No, MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign);
+        if (answer != MessageBoxResult.Yes) return false;
+        Trust(d.ContentHash);
+        var st = Instance._active.FirstOrDefault(a => a.Definition.ContentHash == d.ContentHash);
+        if (st != null) _ = Instance.RefreshAsync(st);
+        return true;
     }
 
     private const string SampleUptime = """

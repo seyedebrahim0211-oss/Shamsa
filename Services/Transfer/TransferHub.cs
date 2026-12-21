@@ -133,6 +133,13 @@ internal static class TransferFirewall
     {
         var exe = Environment.ProcessPath ?? Process.GetCurrentProcess().MainModule?.FileName;
         if (exe == null) return false;
+        // The path goes into an elevated cmd.exe line: refuse anything cmd could interpret instead of quoting it.
+        exe = Path.GetFullPath(exe);
+        if (!File.Exists(exe) || exe.IndexOfAny(new[] { '"', '&', '|', '<', '>', '^', '%', '!', '\r', '\n' }) >= 0)
+        {
+            AppLog.Warn("Firewall rule skipped: unsafe characters in the program path.");
+            return false;
+        }
         var script = $"/c netsh advfirewall firewall delete rule name=all program=\"{exe}\" dir=in & " +
                      $"netsh advfirewall firewall delete rule name=\"{RuleName}\" & " +
                      $"netsh advfirewall firewall add rule name=\"{RuleName}\" dir=in action=allow program=\"{exe}\" enable=yes profile=any remoteip=localsubnet";

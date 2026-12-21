@@ -194,6 +194,7 @@ jobs:
         shell: pwsh
         env:
           PFX_PASS: ${{ secrets.CODESIGN_PFX_PASSWORD }}
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
           $v = "${{ steps.meta.outputs.version }}"
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
@@ -225,6 +226,17 @@ jobs:
           }
           if (-not $lines) { throw "No files to checksum in dist" }
           Set-Content -Path dist/SHA256SUMS.txt -Value $lines -Encoding ascii
+          # Authenticity: installed apps refuse updates whose SHA256SUMS.txt is not signed with the release key.
+          if (-not $env:UPDATE_SIGNING_KEY) {
+            if ("${{ github.event_name }}" -eq "pull_request") { Write-Warning "No UPDATE_SIGNING_KEY (pull request): SHA256SUMS.txt left unsigned." }
+            else { throw "Secret UPDATE_SIGNING_KEY is missing; installed copies would refuse this release." }
+          } else {
+            dotnet run --project tools/UpdateSigner -c Release -- sign - dist/SHA256SUMS.txt
+            if ($LASTEXITCODE -ne 0) { throw "Signing SHA256SUMS.txt failed" }
+            $pub = (Select-String -Path Services/UpdateSignature.cs -Pattern '"(MF[A-Za-z0-9+/=]+)"').Matches[0].Groups[1].Value
+            dotnet run --project tools/UpdateSigner -c Release -- verify $pub dist/SHA256SUMS.txt
+            if ($LASTEXITCODE -ne 0) { throw "Signature does not match the public key built into the app" }
+          }
           Get-Content dist/SHA256SUMS.txt
           Get-Content dist/update.json
           if (Test-Path $env:RUNNER_TEMP\codesign.pfx) { Remove-Item $env:RUNNER_TEMP\codesign.pfx -Force }
@@ -253,4 +265,5 @@ jobs:
             dist/Shamsa-v${{ steps.meta.outputs.version }}-win-x64-portable.zip
             dist/update.json
             dist/SHA256SUMS.txt
+            dist/SHA256SUMS.txt.sig
           fail_on_unmatched_files: true
