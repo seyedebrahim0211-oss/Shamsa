@@ -162,6 +162,13 @@ public sealed class MainHubWindow : Window
             Keywords = "home overview dashboard خانه داشبورد وضعیت", Factory = BuildHome, Scroll = true, Volatile = true
         });
 
+        Add(new HubPage
+        {
+            Id = "lessons", Group = "home", Glyph = "", Title = "آموزش تصویری",
+            Subtitle = "یک درس انتخاب کنید و ابزار را همین‌جا باز کنید.",
+            Keywords = "آموزش واترمارک لوگو ویدیو عکس زیرنویس انتقال آموزش تصویری watermark tutorial logo", Factory = BuildLessons, Scroll = true
+        });
+
         // ---- files
         Add(new HubPage
         {
@@ -702,9 +709,180 @@ public sealed class MainHubWindow : Window
         return stack;
     }
 
+    private FrameworkElement BuildLessons()
+    {
+        var root = new StackPanel();
+        var search = new TextBox { Padding = new Thickness(12, 8, 12, 8), Margin = new Thickness(0, 4, 0, 12) };
+        const string hint = "جستجو در درس‌ها (مثلاً لوگو، ضبط یا PDF)";
+        System.Windows.Automation.AutomationProperties.SetName(search, hint);
+        root.Children.Add(Muted(hint));
+        root.Children.Add(search);
+        var topics = new WrapPanel();
+        root.Children.Add(topics);
+        var body = new StackPanel();
+        root.Children.Add(body);
+        var lessons = new (string Title, string Icon, string Action, Action Open, string[] Steps)[]
+        {
+            ("واترمارک", "", "تنظیم متن و لوگو", () => MediaToolsSettingsWindow.ShowSettings(MediaToolsSettingsWindow.TabWatermark),
+                ["«تنظیم متن و لوگو» را بزنید. متن فارسی بنویسید یا از ردیف لوگو یک PNG شفاف انتخاب کنید. جایگاه، شفافیت و اندازه را تنظیم و ذخیره کنید.",
+                 "از «انتخاب فایل و اجرا» استفاده کنید. در اکسپلورر هم می‌توانید عکس یا ویدیو را انتخاب کنید و ‎Alt + Q‎ بزنید. با Tab به «ابزارها» بروید و «واترمارک» را بزنید.",
+                 "اگر برنامه FFmpeg خواست، راه‌اندازی آن را کامل کنید. پیشرفت را در صف ببینید و دنبال نامی با علامت ‎_wm‎ بگردید. برای GIF این ابزار فعال نیست."]),
+            ("تبدیل و فشرده‌سازی", "", "باز کردن مبدل", () => Navigate("files.convert"),
+                ["فایل را داخل مبدل بکشید و قالب خروجی را انتخاب کنید.",
+                 "برای کاهش حجم، کم‌حجم‌سازی را انتخاب کنید و کیفیت را تنظیم کنید. اول یک فایل را امتحان کنید.",
+                 "برای استوری، در منوی دایره‌ای روی ویدیو «اشتراک» و سپس استوری را بزنید. کادر از مرکز بریده می‌شود."]),
+            ("زیرنویس", "", "تنظیم زیرنویس", () => MediaToolsSettingsWindow.ShowSettings(MediaToolsSettingsWindow.TabSubtitles),
+                ["ویدیو و زیرنویس را هم‌نام کنید و کنار هم بگذارید، مثل film.mp4 و film.srt.",
+                 "ظاهر نوشته را در تنظیم زیرنویس انتخاب و ذخیره کنید.",
+                 "روی ویدیو ‎Alt + Q‎ بزنید و «زیرنویس» را انتخاب کنید. برای نمایش همیشگی، چسباندن و برای خاموش کردن هنگام تماشا، زیرنویس جدا را انتخاب کنید."]),
+            ("عکس و PDF", "", "تنظیم منوی دایره‌ای", () => Navigate("files.donut"),
+                ["در اکسپلورر چند عکس را انتخاب کنید و ‎Alt + Q‎ بزنید.",
+                 "گزینهٔ PDF را بزنید تا هر عکس یک صفحه شود. برای ترکیب چند PDF، آن‌ها را انتخاب کنید و «ادغام» را بزنید.",
+                 "برای استخراج متن از اسکن، روی عکس یا PDF گزینهٔ «متن» (OCR) را انتخاب کنید. تشخیص فارسی به بستهٔ زبان ویندوز نیاز دارد."]),
+            ("ضبط صفحه", "", "باز کردن ضبط", () => Navigate("capture.recorder"),
+                ["پنجره‌ای را که می‌خواهید ضبط کنید آماده کنید و اعلان‌های شخصی را ببندید.",
+                 "تنظیمات ضبط و صدا را بررسی کنید. میانبر پیش‌فرض شروع و توقف ‎Ctrl + Alt + R‎ است.",
+                 "ابتدا چند ثانیه ضبط کنید و صدا را بررسی کنید. برای گرفتن عکس از صفحه ‎Ctrl + Alt + S‎ را بزنید."]),
+            ("انتقال به گوشی", "", "انتخاب فایل برای ارسال", () => PhoneWindow.Pick(),
+                ["گوشی و رایانه را به یک شبکهٔ مطمئن وصل کنید و LocalSend را روی گوشی باز کنید.",
+                 "فایل را انتخاب کنید. نام دستگاه مقصد را بررسی کنید و ارسال را شروع کنید.",
+                 "روی گوشی دریافت را تأیید کنید. برای مسیر برعکس، از خانه «دریافت از گوشی» را باز کنید."]),
+            ("پیش‌نمایش", "", "تنظیم پیش‌نمایش", () => Navigate("files.preview"),
+                ["پیش‌نمایش کنار موس را روشن کنید و اندازه را انتخاب کنید.",
+                 "در اکسپلورر، نشانگر را بدون کلیک روی عکس یا ویدیو نگه دارید.",
+                 "برای دیدن محتوای پوشه، کارت پوشه را فعال کنید و نشانگر را روی پوشه نگه دارید."]),
+            ("مدیریت فایل", "", "تغییر نام گروهی", () => Navigate("files.rename"),
+                ["برای تغییر نام گروهی، ابتدا چند فایل نمونه اضافه کنید.",
+                 "الگوی نام را تنظیم کنید و نام‌های جدید را پیش از اعمال بررسی کنید.",
+                 "برای یافتن نسخه‌های مشابه از بخش «فایل‌های تکراری» استفاده کنید. پیش از حذف، مسیر فایل‌ها را مقایسه کنید."]),
+            ("دسکتاپ", "", "شروع سریع دسکتاپ", () => Navigate("desktop.home"),
+                ["از شروع سریع، محیط دسکتاپ را فعال کنید.",
+                 "در بخش ویجت‌ها ظاهر دلخواه را انتخاب کنید. برای نمایش داک روی نمایشگرهای دیگر، تنظیمات داک را باز کنید.",
+                 "برای دیدن ساعت و کارها در نوار شناور، از خانه «پنل سریع» و سپس «ناچ» را انتخاب کنید."])
+        };
+
+        int active = 0;
+        void Render(int index)
+        {
+            active = index;
+            body.Children.Clear();
+            foreach (Button b in topics.Children)
+                TryStyle(b, Equals(b.Tag, index) ? "GoldButton" : "GhostButton");
+            var lesson = lessons[index];
+            var card = HubCardPanel(out var panel, lesson.Title, $"درس {index + 1} از {lessons.Length}".ToPersianDigits());
+            body.Children.Add(card);
+            if (index == 0) panel.Children.Add(WatermarkExample());
+            for (int i = 0; i < lesson.Steps.Length; i++)
+            {
+                var line = new DockPanel { Margin = new Thickness(0, 7, 0, 7) };
+                var badge = new Border { CornerRadius = new CornerRadius(14), Width = 28, Height = 28,
+                    VerticalAlignment = VerticalAlignment.Top,
+                    Background = new SolidColorBrush(Color.FromRgb(19, 110, 108)),
+                    Child = new TextBlock { Text = (i + 1).ToString().ToPersianDigits(), Foreground = Brushes.White,
+                        HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } };
+                line.Children.Add(badge);
+                line.Children.Add(new TextBlock { Text = lesson.Steps[i], TextWrapping = TextWrapping.Wrap, LineHeight = 24,
+                    Margin = new Thickness(10, 1, 10, 0), FontSize = 14 });
+                panel.Children.Add(line);
+            }
+            var actions = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
+            actions.Children.Add(ActionButton(lesson.Action, lesson.Icon, lesson.Open, "AccentButton"));
+            if (index == 0)
+                actions.Children.Add(ActionButton("انتخاب فایل و اجرا", "", RunWatermark));
+            if (index <= 3) actions.Children.Add(ActionButton("صف کارها", "", JobQueueWindow.ShowQueue));
+            if (index == 7) actions.Children.Add(ActionButton("فایل‌های تکراری", "", () => Navigate("files.duplicates")));
+            panel.Children.Add(actions);
+        }
+
+        void Filter()
+        {
+            topics.Children.Clear();
+            var query = Norm(search.Text.Trim());
+            int first = -1;
+            bool keep = false;
+            for (int i = 0; i < lessons.Length; i++)
+            {
+                var l = lessons[i];
+                if (!Norm(l.Title + l.Action + string.Join(" ", l.Steps)).Contains(query)) continue;
+                if (first < 0) first = i;
+                keep |= active == i;
+                int id = i;
+                var button = ActionButton(l.Title, l.Icon, () => Render(id));
+                button.Tag = id;
+                topics.Children.Add(button);
+            }
+            if (first >= 0) Render(keep ? active : first);
+            else
+            {
+                body.Children.Clear();
+                body.Children.Add(Muted("درسی پیدا نشد. یک کلمهٔ کوتاه‌تر بنویسید."));
+                body.Children.Add(ActionButton("همهٔ درس‌ها", "", search.Clear));
+            }
+        }
+        search.TextChanged += (_, _) => Filter();
+        Filter();
+        return root;
+    }
+
+    private static FrameworkElement WatermarkExample()
+    {
+        var frame = new Grid { Height = 115, FlowDirection = FlowDirection.LeftToRight, ClipToBounds = true,
+            Background = new LinearGradientBrush(Color.FromRgb(19, 37, 68), Color.FromRgb(22, 126, 128), 25) };
+        frame.Children.Add(new System.Windows.Shapes.Ellipse { Width = 40, Height = 40, Fill = Brushes.Wheat,
+            HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(46, 0, 0, 22) });
+        frame.Children.Add(new System.Windows.Shapes.Path { Data = Geometry.Parse("M0,96 L80,63 140,92 272,26 390,88 480,55 600,100 600,115 0,115 Z"),
+            Stretch = Stretch.Fill, Fill = new SolidColorBrush(Color.FromRgb(16, 51, 72)), Height = 82, VerticalAlignment = VerticalAlignment.Bottom });
+        var mark = new TextBlock { Text = "© نگارخانه", Foreground = Brushes.White, FontWeight = FontWeights.Bold, Margin = new Thickness(14) };
+        frame.Children.Add(mark);
+        var example = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
+        example.Children.Add(frame);
+        example.Children.Add(Muted("تمرین جایگاه لوگو • این نمونه تنظیمات شما را تغییر نمی‌دهد."));
+        var positions = new WrapPanel();
+        example.Children.Add(positions);
+        void Move(int n)
+        {
+            mark.HorizontalAlignment = n == 4 ? HorizontalAlignment.Center : n % 2 == 0 ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+            mark.VerticalAlignment = n == 4 ? VerticalAlignment.Center : n < 2 ? VerticalAlignment.Top : VerticalAlignment.Bottom;
+            foreach (Button b in positions.Children) TryStyle(b, Equals(b.Tag, n) ? "GoldButton" : "GhostButton");
+        }
+        string[] labels = ["بالا چپ", "بالا راست", "پایین چپ", "پایین راست", "وسط"];
+        for (int i = 0; i < labels.Length; i++)
+        {
+            int id = i;
+            var button = new Button { Content = labels[i], Tag = id, Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(3) };
+            button.Click += (_, _) => Move(id);
+            positions.Children.Add(button);
+        }
+        Move(3);
+        return example;
+    }
+
+    private void RunWatermark()
+    {
+        if (!MediaActions.IsWatermarkConfigured)
+        {
+            MediaToolsSettingsWindow.ShowSettings(MediaToolsSettingsWindow.TabWatermark);
+            return;
+        }
+        var picker = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "انتخاب عکس یا ویدیو برای اجرای واترمارک ذخیره‌شده",
+            Filter = "عکس و ویدیو|*.jpg;*.jpeg;*.png;*.webp;*.bmp;*.mp4;*.mov;*.mkv;*.avi;*.webm|همهٔ فایل‌ها|*.*",
+            Multiselect = true
+        };
+        if (picker.ShowDialog(this) != true) return;
+        if (picker.FileNames.Any(file => !ConverterService.IsSupported(file, "watermark")))
+        {
+            MessageBox.Show(this, "فایل ناسازگار در انتخاب شماست. فقط عکس ثابت یا ویدیوی پشتیبانی‌شده انتخاب کنید.", "واترمارک");
+            return;
+        }
+        if (MediaActions.Start("watermark", picker.FileNames) != null) JobQueueWindow.ShowQueue();
+    }
+
     private FrameworkElement BuildHelpPage()
     {
         var stack = new StackPanel();
+        stack.Children.Add(ActionButton("آموزش تصویری داخل برنامه", "", () => Navigate("lessons"), "GoldButton"));
         var guide = HubCardPanel(out var g, "راهنمای کامل فارسی", "همه امکانات نگارخانه قدم‌به‌قدم با تصویر: پیش‌نمایش‌ها، منوی دایره‌ای، ضبط صفحه، استودیو پوشه و استودیو دسکتاپ.");
         g.Children.Add(ActionButton("باز کردن راهنما در مرورگر", "", () =>
         {
@@ -757,6 +935,7 @@ public sealed class MainHubWindow : Window
 
         // quick actions
         var quick = new WrapPanel { Margin = new Thickness(0, 0, 0, 14) };
+        quick.Children.Add(ActionButton("آموزش تصویری", "", () => Navigate("lessons"), "AccentButton"));
         quick.Children.Add(ActionButton("پنل سریع", "", QuickPanel.Open, "GoldButton"));
         quick.Children.Add(ActionButton("ارسال به گوشی", "", PhoneWindow.Pick));
         quick.Children.Add(ActionButton("دریافت از گوشی", "", () => PhoneWindow.Open([])));
