@@ -269,11 +269,17 @@ public sealed class WidgetPlacement
     public double Height { get; set; } = 320;
     public string? Text { get; set; }                    // notes
     public string? ColorHex { get; set; }
+    /// <summary>Own surface for this widget; null = the one chosen for all.</summary>
+    public string? Surface { get; set; }
 }
 
 public sealed class WidgetsSettings
 {
     public string Surface { get; set; } = "frost";
+    /// <summary>Corner shape, hover effect and opening animation (ids in WidgetGlass).</summary>
+    public string Shape { get; set; } = "theme";
+    public string Effect { get; set; } = "shine";
+    public string Opening { get; set; } = "fade";
     public bool Enabled { get; set; } = false;
     public List<WidgetPlacement> Items { get; set; } = new();
     public string? EyvanFile { get; set; }

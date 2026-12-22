@@ -2,6 +2,14 @@ using System.Text.Json;
 
 namespace Shamsa.Services.Transfer;
 
+internal sealed class TrustedDevice
+{
+    /// <summary>SHA-256 of the device's certificate.</summary>
+    public string Fingerprint { get; set; } = "";
+    public string Name { get; set; } = "";
+    public DateTime AddedUtc { get; set; }
+}
+
 /// <summary>Nearby-transfer preferences, kept apart from the main settings file.</summary>
 internal sealed class TransferSettings
 {
@@ -13,6 +21,25 @@ internal sealed class TransferSettings
     public bool OpenFolderWhenDone { get; set; } = true;
     /// <summary>Optional receive PIN (LocalSend "?pin="): when set, other apps must send it before anything is shown or received.</summary>
     public string ReceivePin { get; set; } = "";
+    /// <summary>Devices whose files are saved without a question. Recognised by their certificate, never by name.</summary>
+    public List<TrustedDevice> Trusted { get; set; } = [];
+
+    public static bool IsTrusted(string? fingerprint)
+    {
+        if (string.IsNullOrEmpty(fingerprint)) return false;
+        lock (Gate) return Current.Trusted.Any(t => t.Fingerprint.Equals(fingerprint, StringComparison.OrdinalIgnoreCase));
+    }
+
+    public static void Trust(string fingerprint, string name) => Update(t =>
+    {
+        t.Trusted = [.. t.Trusted.Where(d => !d.Fingerprint.Equals(fingerprint, StringComparison.OrdinalIgnoreCase)),
+            new TrustedDevice { Fingerprint = fingerprint.ToLowerInvariant(), Name = name, AddedUtc = DateTime.UtcNow }];
+    });
+
+    public static void Forget(string fingerprint) => Update(t => t.Trusted = t.Trusted.Where(d => !d.Fingerprint.Equals(fingerprint, StringComparison.OrdinalIgnoreCase)).ToList());
+
+    /// <summary>Reads the file again (after a backup was put back).</summary>
+    public static void Reload() { lock (Gate) _current = null; }
 
     static string FilePath => Path.Combine(AppPaths.DataDir, "transfer.json");
     static TransferSettings? _current;
@@ -39,6 +66,8 @@ internal sealed class TransferSettings
                 _current ??= new TransferSettings();
                 if (string.IsNullOrWhiteSpace(_current.Alias)) _current.Alias = DefaultAlias();
                 if (string.IsNullOrWhiteSpace(_current.SaveFolder)) _current.SaveFolder = DefaultFolder();
+                _current.ReceivePin ??= "";
+                _current.Trusted = (_current.Trusted ?? []).Where(d => d is { Fingerprint.Length: 64 }).ToList();
                 return _current;
             }
         }
@@ -52,7 +81,9 @@ internal sealed class TransferSettings
             try
             {
                 Directory.CreateDirectory(AppPaths.DataDir);
-                File.WriteAllText(FilePath, JsonSerializer.Serialize(Current, new JsonSerializerOptions { WriteIndented = true }));
+                // Written beside and swapped in: a crash or power cut must not leave half a file.
+                File.WriteAllText(FilePath + ".tmp", JsonSerializer.Serialize(Current, new JsonSerializerOptions { WriteIndented = true }));
+                File.Move(FilePath + ".tmp", FilePath, overwrite: true);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { AppLog.Warn("Transfer settings not saved: " + ex.Message); }
         }

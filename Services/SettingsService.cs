@@ -32,6 +32,10 @@ public sealed class CompressionSettings
     [System.Text.Json.Serialization.JsonIgnore]
     public string? HardwareEncoder { get; set; }
 
+    /// <summary>Below 1 for the second run after a file came out larger than the size limit; never saved.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public double BitrateScale { get; set; } = 1;
+
     public int EffectiveVideoCrf => Math.Clamp((int)Math.Round(38.0 - (QualityPercent - 15) * (18.0 / 80.0)), 18, 38);
     public int EffectiveAudioKbps => AudioKbps > 0
         ? Math.Clamp(AudioKbps, 24, 320)
@@ -117,6 +121,24 @@ public sealed class AppSettings
     public uint DonutShortcutModifiers { get; set; } = 0x0001; // MOD_ALT
     public int DonutShortcutKey { get; set; } = 0x51;          // VK_Q (Alt + Q)
     public bool MoveOriginalsToRecycleBin { get; set; }
+
+    // ---- look of the radial menu (ids in Views/DonutLook.cs; unknown ids fall back to the first one)
+    public string DonutStyle { get; set; } = "negar";
+    public string DonutShape { get; set; } = "circle";
+    public string DonutOpening { get; set; } = "pop";
+    /// <summary>Own highlight colour in #RRGGBB; empty = the style's.</summary>
+    public string DonutAccentHex { get; set; } = string.Empty;
+    public int DonutSizePercent { get; set; } = 100;     // 80..140
+    public int DonutOpacityPercent { get; set; } = 100;  // 20..100, background only
+    public bool DonutShowRing { get; set; } = true;
+    public bool DonutGlow { get; set; } = true;
+
+    /// <summary>The shortcut opens a ring of apps when no file is selected or under the pointer.</summary>
+    public bool QuickAppsEnabled { get; set; } = true;
+    /// <summary>Null = the default apps (nothing changed yet).</summary>
+    public List<QuickApp>? QuickApps { get; set; }
+    /// <summary>Rings that belong to one program. Null = the built-in ones.</summary>
+    public List<ProgramRing>? ProgramRings { get; set; }
 
     public CompressionSettings Compression { get; set; } = new();
     /// <summary>User-made compression presets shown in the radial menu (compress:u.&lt;id&gt;).</summary>
@@ -229,6 +251,11 @@ public static class SettingsService
                     loaded.Compression.AspectMode = Math.Clamp(loaded.Compression.AspectMode, 0, 4);
                     loaded.CustomPresets = (loaded.CustomPresets ?? new()).Where(p => p != null && !string.IsNullOrWhiteSpace(p.Id))
                         .Select(p => { p.Settings ??= new CompressionSettings(); return p; }).ToList();
+                    loaded.DonutAccentHex = ThemeService.TryParseAccent(loaded.DonutAccentHex, out _) ? loaded.DonutAccentHex : string.Empty;
+                    loaded.DonutSizePercent = Math.Clamp(loaded.DonutSizePercent, 80, 140);
+                    loaded.DonutOpacityPercent = Math.Clamp(loaded.DonutOpacityPercent, 20, 100);
+                    if (loaded.QuickApps != null) loaded.QuickApps = Services.QuickApps.Clean(loaded.QuickApps);
+                    if (loaded.ProgramRings != null) loaded.ProgramRings = Services.ProgramRings.Clean(loaded.ProgramRings);
                     loaded.UpdateMirrorUrl ??= string.Empty;
                     loaded.WatermarkText ??= string.Empty;
                     loaded.WatermarkImagePath ??= string.Empty;

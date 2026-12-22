@@ -18,40 +18,10 @@
         DragOver="Window_DragOver"
         KeyDown="Window_KeyDown"
         MouseWheel="Window_MouseWheel"
+        MouseRightButtonUp="Window_RightClick"
         Deactivated="Window_Deactivated">
 
     <Window.Resources>
-        <RadialGradientBrush x:Key="DonutBackdropBrush" Center="0.5,0.5" RadiusX="0.5" RadiusY="0.5">
-            <GradientStop Color="#ED142649" Offset="0"/>
-            <GradientStop Color="#C6172947" Offset="0.72"/>
-            <GradientStop Color="#A7173254" Offset="1"/>
-        </RadialGradientBrush>
-
-        <RadialGradientBrush x:Key="CenterHubBrush" Center="0.45,0.35" RadiusX="0.65" RadiusY="0.65">
-            <GradientStop Color="#FF419FF4" Offset="0"/>
-            <GradientStop Color="#F51D639D" Offset="0.72"/>
-            <GradientStop Color="#EE124169" Offset="1"/>
-        </RadialGradientBrush>
-
-        <LinearGradientBrush x:Key="GoldRimBrush" StartPoint="0,0" EndPoint="1,1">
-            <GradientStop Color="#FFE8FBFF" Offset="0"/>
-            <GradientStop Color="#9668DAEB" Offset="0.5"/>
-            <GradientStop Color="#E554C7FF" Offset="1"/>
-        </LinearGradientBrush>
-
-        <Style x:Key="SliceStyle" TargetType="Border">
-            <Setter Property="BorderThickness" Value="1.25"/>
-            <Setter Property="AllowDrop" Value="True"/>
-            <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="RenderTransformOrigin" Value="0.5,0.5"/>
-            <Setter Property="Padding" Value="6"/>
-            <Setter Property="Effect">
-                <Setter.Value>
-                    <DropShadowEffect Color="#000000" BlurRadius="14" ShadowDepth="3" Opacity="0.45"/>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
         <Style x:Key="SliceIcon" TargetType="TextBlock">
             <Setter Property="FontSize" Value="20"/>
             <Setter Property="HorizontalAlignment" Value="Center"/>
@@ -60,7 +30,6 @@
         </Style>
 
         <Style x:Key="SliceLabel" TargetType="TextBlock">
-            <Setter Property="Foreground" Value="#FFFFFF"/>
             <Setter Property="FontWeight" Value="Bold"/>
             <Setter Property="FontSize" Value="12"/>
             <Setter Property="HorizontalAlignment" Value="Center"/>
@@ -78,16 +47,15 @@
 
         <!-- لایه منوی حلقه‌ای نگارخانه -->
         <Canvas x:Name="MenuLayer" Width="360" Height="406">
-            <!-- حلقه پس‌زمینه لاجوردی با حاشیه طلایی (خوانا روی هر پس‌زمینه روشن یا تیره) -->
-            <Ellipse Canvas.Left="16" Canvas.Top="16" Width="328" Height="328"
-                     Fill="{StaticResource DonutBackdropBrush}"
-                     Stroke="#BDDAF6FF" StrokeThickness="1.6" IsHitTestVisible="False">
+            <!-- رنگ‌ها از DonutLook می‌آیند؛ FrostRing تصویر محو پشت منو برای مدل‌های شیشه‌ای است -->
+            <Ellipse x:Name="FrostRing" Canvas.Left="16" Canvas.Top="16" Width="328" Height="328" FlowDirection="LeftToRight" IsHitTestVisible="False"/>
+            <Ellipse x:Name="BackRing" Canvas.Left="16" Canvas.Top="16" Width="328" Height="328" StrokeThickness="1.6" IsHitTestVisible="False">
                 <Ellipse.Effect>
                     <DropShadowEffect Color="#000000" BlurRadius="22" ShadowDepth="4" Opacity="0.55"/>
                 </Ellipse.Effect>
             </Ellipse>
 
-            <Ellipse Canvas.Left="21" Canvas.Top="21" Width="318" Height="318" IsHitTestVisible="False">
+            <Ellipse x:Name="GlossRing" Canvas.Left="21" Canvas.Top="21" Width="318" Height="318" IsHitTestVisible="False">
                 <Ellipse.Fill>
                     <LinearGradientBrush StartPoint="0.2,0" EndPoint="0.8,1">
                         <GradientStop Color="#509DEEFF" Offset="0"/>
@@ -98,7 +66,7 @@
                 </Ellipse.Fill>
             </Ellipse>
             <!-- نقش هندسی شمسه هشت‌پر بسیار ظریف در پس‌زمینه -->
-            <Canvas Canvas.Left="80" Canvas.Top="80" Width="200" Height="200" IsHitTestVisible="False" Opacity="0.14">
+            <Canvas x:Name="PatternLayer" Canvas.Left="80" Canvas.Top="80" Width="200" Height="200" IsHitTestVisible="False" Opacity="0.14">
                 <Rectangle Canvas.Left="32" Canvas.Top="32" Width="136" Height="136" Stroke="#FFE5B85B" StrokeThickness="1.4"/>
                 <Rectangle Canvas.Left="32" Canvas.Top="32" Width="136" Height="136" Stroke="#FF2DD4BF" StrokeThickness="1.4" RenderTransformOrigin="0.5,0.5">
                     <Rectangle.RenderTransform>
@@ -108,12 +76,14 @@
             </Canvas>
 
             <!-- حلقه اتصال داخلی نقطه‌چین فیروزه‌ای -->
-            <Ellipse Canvas.Left="62" Canvas.Top="62" Width="236" Height="236"
-                     Fill="Transparent" Stroke="#452DD4BF" StrokeThickness="1.2" StrokeDashArray="4 5" IsHitTestVisible="False"/>
+            <Ellipse x:Name="DashRing" Canvas.Left="62" Canvas.Top="62" Width="236" Height="236" RenderTransformOrigin="0.5,0.5"
+                     StrokeThickness="1.2" StrokeDashArray="4 5" IsHitTestVisible="False">
+                <Ellipse.RenderTransform><RotateTransform x:Name="DashSpin"/></Ellipse.RenderTransform>
+            </Ellipse>
 
             <!-- هسته مرکزی جادار (114×114) با خوانایی کامل -->
             <Border x:Name="CenterHub" Canvas.Left="123" Canvas.Top="123" Width="114" Height="114" CornerRadius="57"
-                    Background="{StaticResource CenterHubBrush}" BorderBrush="{StaticResource GoldRimBrush}" BorderThickness="2.2"
+                    BorderThickness="2.2"
                     Padding="8" AllowDrop="True" Cursor="Hand"
                     DragEnter="Center_DragEnter" DragLeave="Center_DragLeave" DragOver="Center_DragOver" Drop="Center_Drop"
                     MouseEnter="Center_MouseEnter" MouseLeave="Center_MouseLeave" MouseLeftButtonUp="Center_MouseUp">
@@ -137,20 +107,20 @@
             <!-- دایره‌های پیرامونی به‌صورت پویا (۳ تا ۸ گزینه، بسته به نوع فایل) در کد ساخته می‌شوند -->
             <Canvas x:Name="SliceLayer" Width="360" Height="360" RenderTransformOrigin="0.5,0.5">
                 <Canvas.RenderTransform>
-                    <ScaleTransform x:Name="SliceLayerScale" ScaleX="1" ScaleY="1"/>
+                    <RotateTransform x:Name="SliceSpin"/>
                 </Canvas.RenderTransform>
             </Canvas>
-            <Border Canvas.Left="13" Canvas.Top="351" Width="334" Height="46" CornerRadius="21"
-                    BorderBrush="#9BC4E9FF" BorderThickness="1" Background="#EB101E37" Padding="4">
+            <Border x:Name="TabBar" Canvas.Left="13" Canvas.Top="351" Width="334" Height="46" CornerRadius="21"
+                    BorderThickness="1" Padding="4">
                 <UniformGrid Columns="3" FlowDirection="LeftToRight">
                     <Border x:Name="OpsTab" Tag="ops" CornerRadius="17" Cursor="Hand" MouseLeftButtonUp="SelectTab" DragEnter="DragTab" AllowDrop="True">
-                        <TextBlock Text="Alt   عملیات" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="13"/>
+                        <TextBlock x:Name="OpsText" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="13"/>
                     </Border>
                     <Border x:Name="ToolsTab" Tag="tools" CornerRadius="17" Cursor="Hand" MouseLeftButtonUp="SelectTab" DragEnter="DragTab" AllowDrop="True">
-                        <TextBlock Text="Ctrl   ابزارها" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="13"/>
+                        <TextBlock x:Name="ToolsText" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="13"/>
                     </Border>
                     <Border x:Name="MainTab" Tag="main" CornerRadius="17" Cursor="Hand" MouseLeftButtonUp="SelectTab" DragEnter="DragTab" AllowDrop="True">
-                        <TextBlock Text="Shift   اصلی" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="13"/>
+                        <TextBlock x:Name="MainText" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="13"/>
                     </Border>
                 </UniformGrid>
             </Border>

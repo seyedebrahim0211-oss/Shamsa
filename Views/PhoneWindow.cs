@@ -54,6 +54,14 @@ internal sealed class PhoneWindow : Window
     Action? _onTick;
     bool _closed;
     CancellationTokenSource? _scan;
+    UIElement? _askCard;
+    (TransferSession Session, Peer Peer, List<SendEntry> Entries)? _outgoing;
+    TransferSession? _incoming;
+    readonly HashSet<TransferSession> _seen = []; // transfers whose result has been on the screen
+    readonly List<UIElement> _texts = [];         // received messages that have not been closed yet
+    readonly StackPanel _trusted = new();
+    bool _sent; // the selection has reached a device: new files start a new selection
+    bool _starting;
 
     sealed record SendEntry(string Path, string Name, long Size, string? Text = null);
 
@@ -120,7 +128,22 @@ internal sealed class PhoneWindow : Window
         DragOver += (_, e) => { e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; };
         _tick.Tick += (_, _) => _onTick?.Invoke();
         Loaded += async (_, _) => await StartAsync();
+        Closing += (_, e) =>
+        {
+            bool busy = _outgoing is { Session.Finished: false } || (_node?.Receiver.Active is { Finished: false } && !TransferSettings.Current.AlwaysOn);
+            if (busy && MessageBox.Show(this, "یک انتقال هنوز تمام نشده است. پنجره بسته و انتقال متوقف شود؟", "انتقال نزدیک", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                e.Cancel = true;
+        };
         Closed += (_, _) => Shutdown();
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Escape || _overlay.Visibility != Visibility.Visible) return;
+            if (ReferenceEquals(_overlayCard.Child, _askCard) && _pendingAsk is { Task.IsCompleted: false }) return; // needs an answer
+            if (_onTick != null && (_incoming is { Finished: false } || _outgoing is { Session.Finished: false })) return;
+            e.Handled = true;
+            if (_overlayCard.Child is { } shown) _texts.Remove(shown);
+            HideOverlay();
+        };
         NetworkChange.NetworkAddressChanged += OnNetworkChanged;
     }
 
@@ -128,19 +151,27 @@ internal sealed class PhoneWindow : Window
 
     async Task StartAsync()
     {
+        if (_starting || _node != null || _closed) return;
+        _starting = true;
+        SetStatus(true, "در حال آماده‌سازی…");
+        _statusDot.Fill = ToolUi.Gold;
         TransferHub.Ask = AskAsync;
         TransferHub.ShowText = ShowText;
         try
         {
+            var node = await TransferHub.AcquireAsync();
+            if (_closed) { TransferHub.Release(); return; }
             _acquired = true;
-            _node = await TransferHub.AcquireAsync();
-            if (_closed) return;
+            _node = node;
             _node.PeersChanged += OnPeersChanged;
             _node.Receiver.SessionStarted += OnIncomingStarted;
             _node.WebFiles = _selection.Where(s => s.Text == null).Select(s => s.Path).ToArray();
             RefreshIdentity();
             RenderDevices();
             _node.Refresh();
+            // Something from a trusted device may already be on its way.
+            if (_node.Receiver.Active is { Finished: false } running) OnIncomingStarted(running);
+            _ = AutoScanAsync();
             _ = Task.Run(() => !TransferFirewall.RuleExists()).ContinueWith(t =>
             {
                 if (t.Result && !_closed) Dispatcher.BeginInvoke(() => _firewallBanner.Visibility = Visibility.Visible);
@@ -150,7 +181,45 @@ internal sealed class PhoneWindow : Window
         {
             AppLog.Warn("Transfer window start: " + ex);
             SetStatus(false, "راه‌اندازی انتقال ممکن نشد: " + ex.Message);
+            _scanState.Text = "سرویس انتقال بالا نیامد؛ «تازه‌سازی» را بزنید";
         }
+        finally { _starting = false; }
+    }
+
+    /// <summary>Many routers and hotspots drop multicast: when nobody has shown up after a moment, ask every address.</summary>
+    async Task AutoScanAsync()
+    {
+        await Task.Delay(4000);
+        if (!_closed && _scan == null && _node is { Peers.Count: 0 }) await ScanAsync();
+    }
+
+    /// <summary>Looks for devices again, or starts the service when it did not come up.</summary>
+    async Task RefreshAsync()
+    {
+        if (_node == null) { await StartAsync(); return; }
+        _node.Refresh();
+        _scanState.Text = "در حال بررسی…";
+        await Task.Delay(3500);
+        if (_closed || _scanState.Text != "در حال بررسی…") return;
+        _scanState.Text = "";
+        if (_node is { Peers.Count: 0 }) await ScanAsync();
+    }
+
+    /// <summary>For networks that hide devices from each other's lists: the user types the address shown on the phone.</summary>
+    async Task ConnectByAddressAsync()
+    {
+        if (_node == null) { Toast("سرویس انتقال هنوز آماده نیست."); return; }
+        if (InputDialog.Ask("اتصال با نشانی IP", "نشانی IP گوشی را بنویسید (در برنامهٔ روی گوشی دیده می‌شود)، مثل 192.168.1.20:") is not { Length: > 0 } typed) return;
+        var latin = new string(typed.Trim().Select(c => c is >= '۰' and <= '۹' ? (char)('0' + (c - '۰')) : c is >= '٠' and <= '٩' ? (char)('0' + (c - '٠')) : c is '٫' ? '.' : c).ToArray());
+        if (latin.Count(c => c == '.') != 3 || !IPAddress.TryParse(latin, out var address) || !TransferProtocol.Trusted(address))
+        {
+            Toast("این نشانی مربوط به شبکهٔ خانگی نیست");
+            return;
+        }
+        _scanState.Text = "در حال اتصال…";
+        bool found = await _node.ProbeAsync(address, timeoutMs: 5000);
+        _scanState.Text = "";
+        if (!_closed) Toast(found ? "دستگاه پیدا شد" : "دستگاهی در این نشانی پاسخ نداد؛ برنامهٔ گوشی باید باز باشد");
     }
 
     void Shutdown()
@@ -163,6 +232,7 @@ internal sealed class PhoneWindow : Window
         if (TransferHub.Ask == AskAsync) TransferHub.Ask = null;
         if (TransferHub.ShowText == ShowText) TransferHub.ShowText = null;
         _pendingAsk?.TrySetResult(null);
+        _outgoing?.Session.Cancel.Cancel();
         if (_node != null)
         {
             _node.PeersChanged -= OnPeersChanged;
@@ -172,9 +242,14 @@ internal sealed class PhoneWindow : Window
         if (_acquired) TransferHub.Release();
     }
 
-    void OnNetworkChanged(object? sender, EventArgs e) => Dispatcher.BeginInvoke(() => { if (!_closed) { RefreshIdentity(); _node?.Refresh(); } });
+    void OnNetworkChanged(object? sender, EventArgs e) => Dispatcher.BeginInvoke(() => { if (!_closed) RefreshIdentity(); });
     void OnPeersChanged() => Dispatcher.BeginInvoke(RenderDevices);
-    void OnIncomingStarted(TransferSession s) => Dispatcher.BeginInvoke(() => ShowProgress(s, null));
+    void OnIncomingStarted(TransferSession s) => Dispatcher.BeginInvoke(() =>
+    {
+        if (_closed || _incoming == s) return;
+        _incoming = s;
+        if (_pendingAsk is not { Task.IsCompleted: false }) ShowProgress(s, null);
+    });
 
     void RefreshIdentity()
     {
@@ -373,7 +448,7 @@ internal sealed class PhoneWindow : Window
 
         var sel = new DockPanel();
         var selHead = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
-        var clear = Ghost("پاک کردن", (_, _) => { _selection.Clear(); RenderSelection(); });
+        var clear = Ghost("پاک کردن", (_, _) => { _sent = false; _selection.Clear(); RenderSelection(); });
         clear.Padding = new Thickness(12, 4, 12, 4);
         DockPanel.SetDock(clear, Dock.Right);
         selHead.Children.Add(clear);
@@ -391,8 +466,9 @@ internal sealed class PhoneWindow : Window
 
         var devHead = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
         var actions = new StackPanel { Orientation = Orientation.Horizontal };
-        actions.Children.Add(Ghost("تازه‌سازی", (_, _) => _node?.Refresh()));
-        actions.Children.Add(Ghost("جستجوی کامل شبکه", (_, _) => _ = ScanAsync()));
+        actions.Children.Add(Ghost("تازه‌سازی", (_, _) => _ = RefreshAsync()));
+        actions.Children.Add(Ghost("جستجوی کامل", (_, _) => _ = ScanAsync()));
+        actions.Children.Add(Ghost("نشانی IP", (_, _) => _ = ConnectByAddressAsync()));
         actions.Children.Add(Ghost("ارسال با QR", (_, _) => ShowQr()));
         DockPanel.SetDock(actions, Dock.Right);
         devHead.Children.Add(actions);
@@ -420,7 +496,7 @@ internal sealed class PhoneWindow : Window
         a.HorizontalAlignment = HorizontalAlignment.Center;
         a.Margin = new Thickness(0, 6, 0, 2);
         s.Children.Add(a);
-        var b = ToolUi.Label("اپ نگارخانه یا LocalSend را روی گوشی باز کنید تا اینجا دیده شود. اگر پیدا نشد «جستجوی کامل شبکه» یا «ارسال با QR» را بزنید.", 12.5, ToolUi.Muted);
+        var b = ToolUi.Label("اپ نگارخانه یا LocalSend را روی گوشی باز کنید تا اینجا دیده شود. اگر پیدا نشد «ارسال با QR» بدون نصب برنامه هم کار می‌کند.", 12.5, ToolUi.Muted);
         b.TextAlignment = TextAlignment.Center;
         b.MaxWidth = 420;
         s.Children.Add(b);
@@ -473,13 +549,16 @@ internal sealed class PhoneWindow : Window
 
     async Task ScanAsync()
     {
-        if (_node == null) return;
+        if (_node == null) { await StartAsync(); return; }
         _scan?.Cancel();
         var cts = _scan = new CancellationTokenSource();
         try
         {
             _scanState.Text = "جستجو…";
-            await _node.ScanAsync(new Progress<double>(f => _scanState.Text = "جستجو " + TransferProtocol.Fa((long)(f * 100)) + "٪"), cts.Token);
+            // A late report must not overwrite the result or the text of a newer search.
+            await _node.ScanAsync(new Progress<double>(f => { if (_scan == cts && !cts.IsCancellationRequested) _scanState.Text = "جستجو " + TransferProtocol.Fa((long)(f * 100)) + "٪"; }), cts.Token);
+            if (_scan != cts) return;
+            cts.Cancel();
             _scanState.Text = _node.Peers.Count == 0 ? "دستگاهی پیدا نشد" : "";
         }
         catch (OperationCanceledException) { }
@@ -488,28 +567,65 @@ internal sealed class PhoneWindow : Window
 
     // ---- selection
 
-    void AddPaths(IEnumerable<string> paths)
+    async void AddPaths(IEnumerable<string> paths)
     {
-        foreach (var path in paths)
+        try
         {
-            if (File.Exists(path))
+            var list = paths.ToList();
+            if (list.Count == 0) return;
+            StartNewSelectionAfterSending();
+            AddEntries(list.Where(File.Exists).Select(p => Entry(p, System.IO.Path.GetFileName(p))));
+            var folders = list.Where(Directory.Exists).ToList();
+            if (folders.Count == 0) return;
+            _selectionSummary.Text = "در حال خواندن پوشه…";
+            var found = await Task.Run(() => folders.SelectMany(ReadFolder).ToList()); // a big or network folder takes a while
+            if (_closed) return;
+            AddEntries(found);
+            if (found.Count == 0) Toast("در این پوشه فایلی نیست");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AppLog.Warn("Adding files: " + ex.Message);
+            RenderSelection();
+            Toast("این پوشه خوانده نشد");
+        }
+    }
+
+    static IEnumerable<SendEntry?> ReadFolder(string folder)
+    {
+        var parent = System.IO.Path.GetDirectoryName(folder.TrimEnd('\\')) ?? folder;
+        return Directory.EnumerateFiles(folder, "*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true })
+            .Take(TransferProtocol.MaxFiles + 1).Select(f => Entry(f, System.IO.Path.GetRelativePath(parent, f).Replace('\\', '/')));
+    }
+
+    static SendEntry? Entry(string path, string name)
+    {
+        try { return new SendEntry(path, name, new FileInfo(path).Length); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    void AddEntries(IEnumerable<SendEntry?> entries)
+    {
+        var known = _selection.Select(s => s.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var e in entries)
+        {
+            if (e == null || !known.Add(e.Path)) continue;
+            if (_selection.Count >= TransferProtocol.MaxFiles)
             {
-                if (_selection.Any(s => string.Equals(s.Path, path, StringComparison.OrdinalIgnoreCase))) continue;
-                _selection.Add(new SendEntry(path, System.IO.Path.GetFileName(path), new FileInfo(path).Length));
+                Toast($"در هر بار حداکثر {TransferProtocol.Fa(TransferProtocol.MaxFiles)} فایل فرستاده می‌شود؛ بقیه اضافه نشد");
+                break;
             }
-            else if (Directory.Exists(path))
-            {
-                var parent = System.IO.Path.GetDirectoryName(path.TrimEnd('\\')) ?? path;
-                try
-                {
-                    foreach (var f in Directory.EnumerateFiles(path, "*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true }).Take(TransferProtocol.MaxFiles))
-                        if (!_selection.Any(s => string.Equals(s.Path, f, StringComparison.OrdinalIgnoreCase)))
-                            _selection.Add(new SendEntry(f, System.IO.Path.GetRelativePath(parent, f).Replace('\\', '/'), new FileInfo(f).Length));
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { AppLog.Warn("Folder add: " + ex.Message); }
-            }
+            _selection.Add(e);
         }
         RenderSelection();
+    }
+
+    /// <summary>Files that have arrived stay selected for a second device, but must not go out again with the next ones.</summary>
+    void StartNewSelectionAfterSending()
+    {
+        if (!_sent) return;
+        _sent = false;
+        _selection.Clear();
     }
 
     void RenderSelection()
@@ -522,7 +638,7 @@ internal sealed class PhoneWindow : Window
         }
         else
         {
-            _selectionSummary.Text = $"{TransferProtocol.Fa(_selection.Count)} مورد  ·  {TransferProtocol.Size(_selection.Sum(s => s.Size))}";
+            _selectionSummary.Text = $"{TransferProtocol.Fa(_selection.Count)} مورد  ·  {TransferProtocol.Size(_selection.Sum(s => s.Size))}" + (_sent ? "  ·  ارسال شد ✓" : "");
             foreach (var entry in _selection.Take(40)) _chips.Children.Add(Chip(entry));
             if (_selection.Count > 40) _chips.Children.Add(ToolUi.Label($"و {TransferProtocol.Fa(_selection.Count - 40)} مورد دیگر", 12, ToolUi.Muted));
         }
@@ -572,6 +688,8 @@ internal sealed class PhoneWindow : Window
 
     void AddTextEntry(string text)
     {
+        if (string.IsNullOrWhiteSpace(text)) return;
+        StartNewSelectionAfterSending();
         var dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "Negarkhaneh", "send");
         Directory.CreateDirectory(dir);
         var file = System.IO.Path.Combine(dir, Guid.NewGuid().ToString("N")[..8] + ".txt");
@@ -580,23 +698,44 @@ internal sealed class PhoneWindow : Window
         RenderSelection();
     }
 
-    async Task SendTo(Peer peer, string? pin = null)
+    /// <param name="only">What to send instead of the current selection (a second try).</param>
+    async Task SendTo(Peer peer, string? pin = null, List<SendEntry>? only = null)
     {
         if (_node == null) { Toast("سرویس انتقال هنوز آماده نیست."); return; }
-        if (_selection.Count == 0) { Toast("اول فایل یا متنی انتخاب کنید."); return; }
+        if (_outgoing is { Session.Finished: false } running) { ShowProgress(running.Session, running.Peer); return; }
+        if (only == null && _selection.Count == 0) { Toast("اول فایل یا متنی انتخاب کنید."); return; }
         peer = _node.Latest(peer);
-        var entries = _selection.ToList();
+        // Sizes are read again: a file may have been edited, moved or deleted since it was added.
+        var entries = (only ?? _selection).Select(e => Entry(e.Path, e.Name) is { } fresh ? fresh with { Text = e.Text } : null).OfType<SendEntry>().ToList();
+        if (_selection.RemoveAll(e => !File.Exists(e.Path)) > 0) RenderSelection();
+        if (entries.Count == 0)
+        {
+            if (only != null) HideOverlay();
+            Toast("فایل‌های انتخاب‌شده دیگر سر جایشان نیستند.");
+            return;
+        }
         var items = entries.Select((e, i) => new TransferItem { Id = "f" + i, Name = e.Name, Size = e.Size, Path = e.Path, Preview = e.Text }).ToList();
         var session = new TransferSession { Incoming = false, PeerAlias = peer.Alias, PeerModel = peer.Model, PeerType = peer.Type, PeerAddress = peer.Address, Items = items };
+        _outgoing = (session, peer, entries);
         ShowProgress(session, peer);
         try
         {
             await _node.SendAsync(peer, session, entries.Select(e => (e.Path, e.Name)).ToList(), pin);
+            if (session.State == TransferState.Done && !_closed)
+            {
+                var arrived = entries.Select(e => e.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                _selection.RemoveAll(e => e.Text != null && arrived.Contains(e.Path));
+                _sent = _selection.Count > 0 && (only != null || _selection.All(e => arrived.Contains(e.Path)));
+                if (!_sent) _selection.RemoveAll(e => arrived.Contains(e.Path)); // something was added meanwhile: only that is left to send
+                RenderSelection();
+            }
         }
         catch (TransferNode.PinRequiredException)
         {
+            _outgoing = null;
             HideOverlay();
-            if (InputDialog.Ask("رمز ورود", $"«{peer.Alias}» برای دریافت رمز (PIN) می‌خواهد:") is { Length: > 0 } code) await SendTo(peer, code);
+            if (_closed) return;
+            if (InputDialog.Ask("رمز ورود", (pin == null ? "" : "رمز درست نبود. ") + $"«{peer.Alias}» برای دریافت رمز (PIN) می‌خواهد:") is { Length: > 0 } code) await SendTo(peer, code, only);
             return;
         }
         catch (Exception ex)
@@ -645,7 +784,7 @@ internal sealed class PhoneWindow : Window
 
         // Optional receive PIN: other LocalSend/Negarkhaneh apps must enter it before a request reaches you.
         options.Children.Add(ToolUi.Label("رمز دریافت (PIN، اختیاری): اگر تعیین شود، دستگاه‌های دیگر پیش از ارسال باید آن را وارد کنند. صفحهٔ وب کد QR کلید جداگانهٔ خودش را دارد.", 12.5, ToolUi.Muted));
-        var pin = new PasswordBox { Width = 160, Password = TransferSettings.Current.ReceivePin, Padding = new Thickness(8, 6, 8, 6), FlowDirection = FlowDirection.LeftToRight, MaxLength = 32 };
+        var pin = new PasswordBox { Width = 160, Password = TransferSettings.Current.ReceivePin, Padding = new Thickness(8, 6, 8, 6), FlowDirection = FlowDirection.LeftToRight, MaxLength = 32, Background = ToolUi.SurfaceHi, Foreground = ToolUi.Text, CaretBrush = ToolUi.Text, BorderBrush = ToolUi.Border };
         var pinRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
         pinRow.Children.Add(pin);
         pinRow.Children.Add(ToolUi.Button("ذخیرهٔ رمز", false, (_, _) =>
@@ -661,6 +800,14 @@ internal sealed class PhoneWindow : Window
         options.Children.Add(folderRow);
         s.Children.Add(Card(options)); s.Children.Add(Spacer(12));
 
+        var trust = new StackPanel();
+        trust.Children.Add(CardTitle("\uE72E", "دستگاه‌های مورد اعتماد"));
+        trust.Children.Add(ToolUi.Label("فایل‌های این دستگاه‌ها بدون پرسش و بدون رمز در پوشهٔ دریافت ذخیره می‌شود. برای افزودن، یک بار از گوشی فایل بفرستید و هنگام پذیرفتن، «همیشه بپذیر» را تیک بزنید. دستگاه از روی گواهی امنیتی‌اش شناخته می‌شود، نه از روی نام. اگر می‌خواهید وقتی این پنجره بسته است هم دریافت شود، «همیشه قابل مشاهده» را روشن کنید.", 12.5, ToolUi.Muted));
+        _trusted.Margin = new Thickness(0, 8, 0, 0);
+        trust.Children.Add(_trusted);
+        RenderTrusted();
+        s.Children.Add(Card(trust)); s.Children.Add(Spacer(12));
+
         var net = new StackPanel();
         net.Children.Add(CardTitle("\uE701", "شبکه و فایروال"));
         var info = ToolUi.Label("", 12.5, ToolUi.Muted);
@@ -673,12 +820,33 @@ internal sealed class PhoneWindow : Window
         s.IsVisibleChanged += (_, _) =>
         {
             if (!s.IsVisible) return;
+            RenderTrusted();
             var ips = string.Join("، ", PhoneSession.Addresses().Take(3).Select(a => a.ToString()));
             info.Text = _node == null ? "سرویس انتقال فعال نیست." :
                 $"نشانی این رایانه: {(ips.Length > 0 ? ips : "—")}\nکد این رایانه برای اتصال گوشی: {FileKinds.Ltr(TransferProtocol.ShortCode(_node.Fingerprint))}\nپورت LocalSend (HTTPS): {_node.Port}\nپورت صفحهٔ مرورگر: {_node.WebPort}\n" +
-                $"کشف خودکار: {(_node.MulticastListening ? "فعال" : "در دسترس نیست؛ از «جستجوی کامل شبکه» استفاده کنید")}";
+                $"کشف خودکار: {(_node.MulticastListening ? "فعال" : "در دسترس نیست؛ از «جستجوی کامل» استفاده کنید")}";
         };
         return new ScrollViewer { Content = s, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden };
+    }
+
+    void RenderTrusted()
+    {
+        _trusted.Children.Clear();
+        var devices = TransferSettings.Current.Trusted;
+        if (devices.Count == 0) _trusted.Children.Add(ToolUi.Label("هنوز دستگاهی اضافه نشده است.", 12.5, ToolUi.Text));
+        foreach (var d in devices)
+        {
+            var row = new DockPanel { Margin = new Thickness(0, 4, 0, 4) };
+            var remove = Ghost("حذف", (_, _) => { TransferSettings.Forget(d.Fingerprint); RenderTrusted(); Toast($"«{d.Name}» دیگر مورد اعتماد نیست"); });
+            System.Windows.Automation.AutomationProperties.SetName(remove, "حذف " + d.Name);
+            DockPanel.SetDock(remove, Dock.Right);
+            row.Children.Add(remove);
+            row.Children.Add(Glyph("\uE8EA", 16, ToolUi.AccentHi, new Thickness(0, 0, 10, 0)));
+            var text = ToolUi.Label($"{d.Name}  ·  کد {FileKinds.Ltr(TransferProtocol.ShortCode(d.Fingerprint))}", 13, ToolUi.Text);
+            text.VerticalAlignment = VerticalAlignment.Center;
+            row.Children.Add(text);
+            _trusted.Children.Add(row);
+        }
     }
 
     void ChangeFolder()
@@ -750,6 +918,12 @@ internal sealed class PhoneWindow : Window
         _tick.Stop();
         _overlay.Visibility = Visibility.Collapsed;
         _overlayCard.Child = null;
+        if (_closed) return;
+        // Another card may have covered a question, a message or a transfer: bring that back, so no result goes unseen.
+        if (_askCard is { } card && _pendingAsk is { Task.IsCompleted: false }) ShowOverlay(card);
+        else if (_texts.Count > 0) ShowOverlay(_texts[0]);
+        else if (_incoming is { } incoming && !_seen.Contains(incoming)) ShowProgress(incoming, null);
+        else if (_outgoing is { } running && !_seen.Contains(running.Session)) ShowProgress(running.Session, running.Peer);
     }
 
     /// <summary>Incoming request card. Resolves to the save folder, or null when declined / closed.</summary>
@@ -784,15 +958,39 @@ internal sealed class PhoneWindow : Window
         s.Children.Add(ToolUi.Label("ذخیره در: " + TransferSettings.Current.SaveFolder, 11.5, ToolUi.Muted));
         ((FrameworkElement)s.Children[^1]).Margin = new Thickness(2, 8, 0, 0);
 
+        CheckBox? always = null;
+        if (r.Verified is { } proven)
+        {
+            always = ToolUi.Check("همیشه بپذیر: از این به بعد فایل‌های این دستگاه بدون پرسش دریافت شود", false);
+            always.Margin = new Thickness(0, 12, 0, 0);
+            always.ToolTip = "فقط برای گوشی خودتان. از «تنظیمات» همین پنجره می‌توانید حذفش کنید.";
+            s.Children.Add(always);
+            s.Children.Add(ToolUi.Label($"کد این دستگاه: {FileKinds.Ltr(TransferProtocol.ShortCode(proven))}", 11.5, ToolUi.Muted));
+        }
+
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 18, 0, 0) };
-        var accept = ToolUi.Button("پذیرفتن", true, (_, _) => { HideOverlay(); tcs.TrySetResult(TransferSettings.Current.SaveFolder); });
-        var decline = ToolUi.Button("رد کردن", false, (_, _) => { HideOverlay(); tcs.TrySetResult(null); });
+        var accept = ToolUi.Button("پذیرفتن", true, (_, _) =>
+        {
+            if (always?.IsChecked == true) { TransferSettings.Trust(r.Verified!, r.Alias); RenderTrusted(); }
+            tcs.TrySetResult(TransferSettings.Current.SaveFolder); HideOverlay(); });
+        var decline = ToolUi.Button("رد کردن", false, (_, _) => { tcs.TrySetResult(null); HideOverlay(); });
         accept.MinWidth = 130;
         buttons.Children.Add(accept); buttons.Children.Add(decline);
         s.Children.Add(buttons);
+        _onTick = null;
+        _askCard = s;
         ShowOverlay(s);
-        accept.Focus();
-        var reg = ct.Register(() => Dispatcher.BeginInvoke(() => { if (tcs.TrySetResult(null)) HideOverlay(); }));
+        // The window has just jumped in front of whatever the user was typing in: a space or Enter meant for that
+        // must not accept a stranger's files. Tab leads to the buttons.
+        s.Focusable = true;
+        s.FocusVisualStyle = null;
+        s.Focus();
+        var reg = ct.Register(() => Dispatcher.BeginInvoke(() =>
+        {
+            if (!tcs.TrySetResult(null) || _closed) return;
+            if (ReferenceEquals(_overlayCard.Child, s)) HideOverlay();
+            Toast($"«{r.Alias}» درخواست را پس گرفت");
+        }));
         tcs.Task.ContinueWith(_ => reg.Dispose(), TaskScheduler.Default);
         return tcs.Task;
     }
@@ -802,6 +1000,7 @@ internal sealed class PhoneWindow : Window
         BringToFront();
         var text = r.Text ?? "";
         var s = new StackPanel();
+        void Close() { _texts.Remove(s); HideOverlay(); }
         s.Children.Add(CardTitle("\uE8BD", $"پیام از «{r.Alias}»"));
         var box = ToolUi.Input(text);
         box.IsReadOnly = true; box.TextWrapping = TextWrapping.Wrap; box.MaxHeight = 260; box.MinHeight = 80;
@@ -809,11 +1008,15 @@ internal sealed class PhoneWindow : Window
         box.Margin = new Thickness(0, 6, 0, 0);
         s.Children.Add(box);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 16, 0, 0) };
-        buttons.Children.Add(ToolUi.Button("کپی", true, (_, _) => { ShellActions.TrySetClipboardText(text); HideOverlay(); Toast("متن کپی شد"); }));
+        buttons.Children.Add(ToolUi.Button("کپی", true, (_, _) => { ShellActions.TrySetClipboardText(text); Close(); Toast("متن کپی شد"); }));
         if (Uri.TryCreate(text.Trim(), UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https")
-            buttons.Children.Add(ToolUi.Button("باز کردن لینک", false, (_, _) => { ShellActions.OpenPath(uri.AbsoluteUri); HideOverlay(); }));
-        buttons.Children.Add(ToolUi.Button("بستن", false, (_, _) => HideOverlay()));
+            buttons.Children.Add(ToolUi.Button("باز کردن لینک", false, (_, _) => { ShellActions.OpenPath(uri.AbsoluteUri); Close(); }));
+        buttons.Children.Add(ToolUi.Button("بستن", false, (_, _) => Close()));
         s.Children.Add(buttons);
+        if (_texts.Count >= 20) return;
+        _texts.Add(s);
+        if (_texts.Count > 1 || _pendingAsk is { Task.IsCompleted: false }) return; // its turn comes when the card on the screen is closed
+        _onTick = null;
         ShowOverlay(s);
     }
 
@@ -857,7 +1060,13 @@ internal sealed class PhoneWindow : Window
         {
             if (session.Items.FirstOrDefault(i => i.State == TransferState.Done)?.Path is { } p) ShellActions.RevealInExplorer(p);
         });
-        var retry = ToolUi.Button("تلاش دوباره", false, async (_, _) => { if (peer != null) await SendTo(peer); });
+        var retry = ToolUi.Button("تلاش دوباره", false, async (_, _) =>
+        {
+            if (peer == null || _outgoing is not { } last || last.Session != session) return;
+            // Only what did not arrive goes again, whatever is selected by now.
+            var rest = last.Entries.Where((_, i) => session.Items[i].State != TransferState.Done).ToList();
+            await SendTo(peer, only: rest.Count > 0 ? rest : last.Entries);
+        });
         close.Visibility = reveal.Visibility = retry.Visibility = Visibility.Collapsed;
         buttons.Children.Add(close); buttons.Children.Add(reveal); buttons.Children.Add(retry); buttons.Children.Add(cancel);
         s.Children.Add(buttons);
@@ -885,19 +1094,15 @@ internal sealed class PhoneWindow : Window
             if (session.Finished && !finishedShown)
             {
                 finishedShown = true;
+                _seen.Add(session);
                 bool good = session.State == TransferState.Done;
                 detail.Text = session.Message ?? "";
                 detail.Foreground = good ? ToolUi.Success : ToolUi.Danger;
                 fill.Background = good ? ToolUi.Success : ToolUi.Danger;
                 cancel.Visibility = Visibility.Collapsed;
                 close.Visibility = Visibility.Visible;
-                reveal.Visibility = good && session.Incoming ? Visibility.Visible : Visibility.Collapsed;
+                reveal.Visibility = session.Incoming && session.Items.Any(i => i.State == TransferState.Done) ? Visibility.Visible : Visibility.Collapsed;
                 retry.Visibility = !good && !session.Incoming && peer != null ? Visibility.Visible : Visibility.Collapsed;
-                if (good && !session.Incoming && _selection.Any(e => e.Text != null))
-                {
-                    _selection.RemoveAll(e => e.Text != null);
-                    RenderSelection();
-                }
             }
         };
         _tick.Start();
@@ -947,9 +1152,9 @@ internal sealed class PhoneWindow : Window
         ShowOverlay(s, 430);
     }
 
-    void ShowQr()
+    void ShowQr(IPAddress? host = null)
     {
-        if (_node?.WebLink() is not { } link) { Toast("به شبکهٔ خانگی وصل نیستید."); return; }
+        if (_node?.WebLink(host) is not { } link) { Toast("به شبکهٔ خانگی وصل نیستید."); return; }
         var s = new StackPanel();
         s.Children.Add(CardTitle("\uE774", "ارسال با مرورگر گوشی"));
         s.Children.Add(ToolUi.Label(_selection.Count(e => e.Text == null) > 0
@@ -960,6 +1165,15 @@ internal sealed class PhoneWindow : Window
         var l = ToolUi.Label(FileKinds.Ltr(link), 12, ToolUi.Muted);
         l.HorizontalAlignment = HorizontalAlignment.Center;
         s.Children.Add(l);
+        // Cable and Wi-Fi, or a hotspot on top: only the user knows which one the phone is on.
+        var others = PhoneSession.LanAddresses();
+        if (others.Length > 1)
+        {
+            s.Children.Add(ToolUi.Label("اگر صفحه روی گوشی باز نشد، شبکهٔ دیگر را امتحان کنید:", 12, ToolUi.Muted));
+            var networks = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 6, 0, 0) };
+            foreach (var ip in others.Take(4)) networks.Children.Add(Ghost((link.Contains($"//{ip}:") ? "✓ " : "") + ip, (_, _) => ShowQr(ip)));
+            s.Children.Add(networks);
+        }
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 14, 0, 0) };
         buttons.Children.Add(ToolUi.Button("کپی لینک", false, (_, _) => { ShellActions.TrySetClipboardText(link); Toast("لینک کپی شد"); }));
         buttons.Children.Add(ToolUi.Button("بستن", true, (_, _) => HideOverlay()));

@@ -13,7 +13,7 @@ namespace Shamsa.Desktop;
 public static class SettingsBackups
 {
     public const int Keep = 12;
-    private static readonly string[] Files = { "desktop.json", "personalize.json", "settings.json", "recorder.json", "folder-studio.json" };
+    private static readonly string[] Files = { "desktop.json", "personalize.json", "settings.json", "recorder.json", "folder-studio.json", "transfer.json" };
 
     public sealed record Snapshot(string Folder, DateTime CreatedLocal, string Reason);
 

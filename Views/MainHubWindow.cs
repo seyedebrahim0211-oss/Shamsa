@@ -263,10 +263,10 @@ public sealed class MainHubWindow : Window
         {
             Id = "settings", Group = "settings", Glyph = "", Title = "تنظیمات و به‌روزرسانی",
             Subtitle = "ظاهر و تم، به‌روزرسانی امن، موتور FFmpeg و اجرای خودکار با ویندوز.",
-            Keywords = "settings theme update ffmpeg startup logs تنظیمات تم به‌روزرسانی اجرای خودکار لاگ",
+            Keywords = "settings theme update ffmpeg startup logs backup restore export import پشتیبان انتقال بازگردانی تنظیمات تم به‌روزرسانی اجرای خودکار لاگ",
             Scroll = true,
             Factory = () => Stack(Dash().DetachNamed("SecAppearance"), Dash().DetachNamed("SecUpdate"),
-                                  Dash().DetachNamed("SecFfmpeg"), Dash().DetachNamed("SecSystem"))
+                                  Dash().DetachNamed("SecFfmpeg"), Dash().DetachNamed("SecSystem"), Shamsa.Desktop.SettingsTransfer.Card())
         });
         Add(new HubPage
         {
@@ -725,8 +725,11 @@ public sealed class MainHubWindow : Window
         buttons.Children.Add(ActionButton("باز کردن قفسه موقت", "", _actions.OpenShelf, "GoldButton"));
         buttons.Children.Add(ActionButton("نمایش آزمایشی منوی دایره‌ای", "", _actions.DemoDonut, "AccentButton"));
         body.Children.Add(buttons);
-        card.Margin = new Thickness(0, 0, 0, 12);
-        stack.Children.Insert(0, card);
+        card.Margin = new Thickness(0, 12, 0, 12);
+        stack.Children.Insert(0, DonutSettingsCards.Apps());
+        stack.Children.Insert(1, DonutSettingsCards.Programs());
+        stack.Children.Insert(2, DonutSettingsCards.Look(_actions.DemoDonut));
+        stack.Children.Add(card);
         return stack;
     }
 
@@ -748,7 +751,8 @@ public sealed class MainHubWindow : Window
         foreach (var (key, what) in new[]
         {
             ("مکث موس روی فایل", "پیش‌نمایش ویدیو، تصویر، سند یا پوشه"),
-            ("Alt + Q", "منوی دایره‌ای روی فایل انتخاب‌شده (قابل تغییر)"),
+            ("Alt + Q", "منوی دایره‌ای روی فایل انتخاب‌شده؛ بدون فایل، حلقهٔ برنامه‌های خودت (قابل تغییر)"),
+            ("Alt + Q داخل فتوشاپ، ورد…", "حلقهٔ ابزارهای همان برنامه؛ با Shift به برنامه‌های خودت می‌رود"),
             ("Ctrl + کشیدن فایل", "منوی دایره‌ای تبدیل سریع"),
             ("Ctrl + Alt + R / S", "شروع/توقف ضبط و اسکرین‌شات"),
             ("Ctrl + F (در همین پنجره)", "جستجوی همه بخش‌ها و تنظیمات"),

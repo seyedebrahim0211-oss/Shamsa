@@ -95,6 +95,8 @@ public partial class ToolsDashboardWindow : Window
         public MediaMeta Meta { get; set; }
         public long EstimatedBytes { get; private set; }
         public bool IsActualResult { get; private set; }
+        /// <summary>The size was measured with a real test encode, not calculated.</summary>
+        public bool IsMeasured { get; private set; }
 
         public string DimensionsText
         {
@@ -116,7 +118,7 @@ public partial class ToolsDashboardWindow : Window
             private set { _sizePreviewBrush = value; OnChanged(nameof(SizePreviewBrush)); }
         }
 
-        public void UpdateEstimate(string action, CompressionSettings opts)
+        public void UpdateEstimate(string action, CompressionSettings opts, CompressionEstimate? measured = null)
         {
             IsActualResult = false;
             if (Kind == FileKind.Folder)
@@ -130,8 +132,9 @@ public partial class ToolsDashboardWindow : Window
 
             if (action == "compress" && ConverterService.IsSupported(FullPath, "compress"))
             {
-                var est = ConverterService.EstimateCompressedOutput(FullPath, Meta, opts);
+                var est = measured ?? (CompressionEstimator.TryGetCached(FullPath, opts, out var cached) ? cached : ConverterService.EstimateCompressedOutput(FullPath, Meta, opts));
                 EstimatedBytes = est.EstimatedBytes;
+                IsMeasured = est.Measured;
 
                 if (est.OrigWidth > 0 && est.OrigHeight > 0)
                 {
@@ -144,10 +147,17 @@ public partial class ToolsDashboardWindow : Window
                     DimensionsText = string.Empty;
                 }
 
+                if (est.AlreadySmall)
+                {
+                    EstimatedBytes = est.OrigBytes;
+                    SizePreviewText = $"{FileKinds.FormatSize(est.OrigBytes)} · از قبل بهینه است";
+                    SizePreviewBrush = MutedBrush;
+                    return;
+                }
                 if (est.OrigBytes > 0)
                 {
                     int pct = Math.Clamp((int)Math.Round((est.OrigBytes - est.EstimatedBytes) * 100.0 / est.OrigBytes), 0, 99);
-                    SizePreviewText = $"{FileKinds.FormatSize(est.OrigBytes)} ← ~{FileKinds.FormatSize(est.EstimatedBytes)} ({pct}٪-)";
+                    SizePreviewText = $"{FileKinds.FormatSize(est.OrigBytes)} ← {(est.Exact ? "" : "~")}{FileKinds.FormatSize(est.EstimatedBytes)} ({pct}٪-)" + (est.Measured ? "" : " …");
                 }
                 else
                 {
@@ -689,6 +699,43 @@ public partial class ToolsDashboardWindow : Window
             row.UpdateEstimate(SelectedConvertAction, SettingsService.Current.Compression);
         }
         RefreshCompressionSummary();
+        _ = MeasureEstimatesAsync();
+    }
+
+    private CancellationTokenSource? _measureCts;
+
+    /// <summary>Replaces the instant guesses by measured sizes; starts over when files or settings change.</summary>
+    private async Task MeasureEstimatesAsync()
+    {
+        _measureCts?.Cancel();
+        if (SelectedConvertAction != "compress") return;
+        var cts = _measureCts = new CancellationTokenSource();
+        try
+        {
+            await Task.Delay(450, cts.Token); // the quality slider may still be moving
+            var opts = SettingsService.Current.Compression.Clone();
+            var rows = _convertItems.Where(r => !r.IsActualResult && !r.IsMeasured && r.Kind != FileKind.Folder && ConverterService.IsSupported(r.FullPath, "compress"))
+                .OrderBy(r => r.Kind == FileKind.Video).ToList(); // pictures are quick: show those first
+            using var side = new SemaphoreSlim(2);
+            await Task.WhenAll(rows.Select(async row =>
+            {
+                await side.WaitAsync(cts.Token);
+                try
+                {
+                    var est = await CompressionEstimator.MeasureAsync(row.FullPath, opts, cts.Token);
+                    if (cts.IsCancellationRequested || !est.Measured) return;
+                    row.UpdateEstimate("compress", opts, est);
+                    RefreshCompressionSummary();
+                }
+                finally { side.Release(); }
+            }));
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { AppLog.Warn("Size measurement: " + ex.Message); }
+        finally
+        {
+            if (_measureCts == cts) { _measureCts = null; RefreshCompressionSummary(); }
+        }
     }
 
     private void ConvertDrop_DragOver(object sender, DragEventArgs e)
@@ -765,6 +812,9 @@ public partial class ToolsDashboardWindow : Window
         string action = SelectedConvertAction;
         if (CompressionPanel != null)
             CompressionPanel.Visibility = action == "compress" ? Visibility.Visible : Visibility.Collapsed;
+
+        if (CompareQualityBtn != null)
+            CompareQualityBtn.Visibility = action == "compress" && _convertItems.Any(i => QualityPreview.Supports(i.FullPath)) ? Visibility.Visible : Visibility.Collapsed;
 
         ConvertEmptyHint.Visibility = _convertItems.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         if (_convertItems.Count == 0)
@@ -874,6 +924,7 @@ public partial class ToolsDashboardWindow : Window
         foreach (var row in _convertItems)
             row.UpdateEstimate(action, opts);
         RefreshCompressionSummary();
+        if (_convertItems.Count > 0) _ = MeasureEstimatesAsync();
     }
 
     private void RefreshCompressionSummary()
@@ -897,7 +948,10 @@ public partial class ToolsDashboardWindow : Window
         if (origSum > 0)
         {
             int pct = Math.Clamp((int)Math.Round((origSum - estSum) * 100.0 / origSum), 0, 99);
-            CompressTotalEstimateText.Text = $"📊 مجموع: {FileKinds.FormatSize(origSum)} ← ~{FileKinds.FormatSize(estSum)} (حدود {pct}٪ کاهش)";
+            int measured = mediaRows.Count(r => r.IsMeasured || r.IsActualResult);
+            string state = measured == mediaRows.Count ? "اندازه‌گیری‌شده روی همین فایل‌ها"
+                : _measureCts != null ? $"در حال اندازه‌گیری: {measured} از {mediaRows.Count}" : "تخمین اولیه";
+            CompressTotalEstimateText.Text = $"📊 مجموع: {FileKinds.FormatSize(origSum)} ← ~{FileKinds.FormatSize(estSum)} (حدود {pct}٪ کاهش) · {state}";
         }
         else
         {
@@ -913,6 +967,7 @@ public partial class ToolsDashboardWindow : Window
             return;
         }
 
+        _measureCts?.Cancel(); // the real run needs the processor
         _convertCts = new CancellationTokenSource();
         StartConvertBtn.IsEnabled = false;
         CancelConvertBtn.IsEnabled = true;
@@ -958,6 +1013,20 @@ public partial class ToolsDashboardWindow : Window
             CancelConvertBtn.IsEnabled = false;
             UpdateFfmpegStatus();
         }
+    }
+
+    /// <summary>The selected file (or the first picture or video) before and after, without writing anything.</summary>
+    private void CompareQuality_Click(object sender, RoutedEventArgs e)
+    {
+        var files = _convertItems.Select(i => i.FullPath).Where(p => File.Exists(p) && QualityPreview.Supports(p)).ToList();
+        if (files.Count == 0) { ConvertStatus.Text = "مقایسه برای عکس و ویدیو است؛ اول یکی را اضافه کنید."; return; }
+        int start = ConvertList.SelectedItem is ConvertItemRow row ? Math.Max(0, files.IndexOf(row.FullPath)) : 0;
+        var settings = SettingsService.Current.Compression;
+        int before = settings.QualityPercent;
+        new QualityCompareWindow(files, start, settings, quality => { if (quality != before) CompressQualitySlider.Value = quality; })
+        {
+            Owner = GetWindow(StartConvertBtn)
+        }.ShowDialog();
     }
 
     private void CancelConvert_Click(object sender, RoutedEventArgs e) => _convertCts?.Cancel();

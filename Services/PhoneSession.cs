@@ -20,8 +20,9 @@ internal static class PhoneSession
 
     /// <summary>True for adapters that phones on the Wi-Fi can never reach (Hyper-V/WSL switches, VPNs, VMs).</summary>
     internal static bool IsVirtual(string name, string description) =>
-        VirtualHints.Any(h => name.Contains(h, StringComparison.OrdinalIgnoreCase) || description.Contains(h, StringComparison.OrdinalIgnoreCase))
-        || name.StartsWith("vEthernet", StringComparison.OrdinalIgnoreCase);
+        // The hotspot of Windows itself runs on a "Wi-Fi Direct Virtual Adapter", and phones do connect to that one.
+        !description.Contains("Wi-Fi Direct", StringComparison.OrdinalIgnoreCase) && (VirtualHints.Any(h => name.Contains(h, StringComparison.OrdinalIgnoreCase) || description.Contains(h, StringComparison.OrdinalIgnoreCase))
+        || name.StartsWith("vEthernet", StringComparison.OrdinalIgnoreCase));
 
     static IEnumerable<(NetworkInterface Nic, UnicastIPAddressInformation Address)> Candidates() =>
         NetworkInterface.GetAllNetworkInterfaces()
@@ -50,6 +51,41 @@ internal static class PhoneSession
         }
         catch (NetworkInformationException) { return []; }
     }
+
+    /// <summary>Routers of the real adapters. On a phone hotspot this is the phone itself.</summary>
+    internal static IPAddress[] Gateways()
+    {
+        try
+        {
+            return Candidates().Where(c => !IsVirtual(c.Nic.Name, c.Nic.Description))
+                .SelectMany(c => c.Nic.GetIPProperties().GatewayAddresses.Select(g => g.Address)).Where(Local).Distinct().ToArray();
+        }
+        catch (NetworkInformationException) { return []; }
+    }
+
+    /// <summary>Name of one offered file in the links of the page.</summary>
+    internal static string FileKey(string path) => FilesVersion([path]);
+
+    /// <summary>Everything in one download, stored without compression: iPhones block several downloads from one tap.</summary>
+    internal static async Task WriteZipAsync(IReadOnlyList<string> files, Stream output, CancellationToken ct)
+    {
+        await using var zip = await System.IO.Compression.ZipArchive.CreateAsync(output, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true, entryNameEncoding: null, ct);
+        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in files.Where(File.Exists))
+        {
+            string name = Path.GetFileName(path);
+            for (int n = 2; !used.Add(name); n++) name = $"{Path.GetFileNameWithoutExtension(path)} ({n}){Path.GetExtension(path)}";
+            await using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 17, true);
+            var entry = zip.CreateEntry(name, System.IO.Compression.CompressionLevel.NoCompression);
+            entry.LastWriteTime = new DateTimeOffset(File.GetLastWriteTime(path) is { Year: >= 1980 and < 2108 } t ? t : DateTime.Now);
+            await using var target = await entry.OpenAsync(ct);
+            await input.CopyToAsync(target, 1 << 17, ct);
+        }
+    }
+
+    /// <summary>Changes whenever the offered files change, so an open phone page knows when to reload.</summary>
+    internal static string FilesVersion(IReadOnlyList<string> files) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', files))))[..16];
 
     /// <summary>Address + mask of each real (non-virtual) LAN adapter, for the subnet scan.</summary>
     internal static (IPAddress Address, IPAddress Mask)[] Subnets()
@@ -83,19 +119,24 @@ internal static class PhoneSession
     internal static string Page(string alias, IReadOnlyList<string> files)
     {
         var list = new StringBuilder();
+        long total = 0;
         for (int i = 0; i < files.Count; i++)
         {
             long size = 0;
-            try { size = new FileInfo(files[i]).Length; } catch (IOException) { }
+            try { size = new FileInfo(files[i]).Length; } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            total += size;
             var name = WebUtility.HtmlEncode(Path.GetFileName(files[i]));
-            list.Append($"<a class='file' download href='f/{i}'><span class='ico'>{Kind(files[i])}</span><span class='meta'><bdi class='name'>{name}</bdi><small>{TransferProtocol.Size(size)}</small></span><span class='dl'>↓</span></a>");
+            list.Append($"<a class='file' download href='f/{FileKey(files[i])}'><span class='ico'>{Kind(files[i])}</span><span class='meta'><bdi class='name'>{name}</bdi><small>{TransferProtocol.Size(size)}</small></span><span class='dl'>↓</span></a>");
         }
         var hasFiles = files.Count > 0;
         return Template
-            .Replace("{{ALIAS}}", WebUtility.HtmlEncode(alias))
-            .Replace("{{FILES}}", list.ToString())
             .Replace("{{COUNT}}", TransferProtocol.Fa(files.Count))
-            .Replace("{{HASFILES}}", hasFiles ? "" : "hidden");
+            .Replace("{{VERSION}}", FilesVersion(files))
+            .Replace("{{HASFILES}}", hasFiles ? "" : "hidden")
+            .Replace("{{MANY}}", files.Count > 1 ? "" : "hidden")
+            .Replace("{{ZIP}}", files.Count > 1 && total < 3L << 30 ? "true" : "false")
+            .Replace("{{ALIAS}}", WebUtility.HtmlEncode(alias))
+            .Replace("{{FILES}}", list.ToString()); // last: a file name may itself contain a placeholder
     }
 
     static string Kind(string path) => TransferProtocol.MimeOf(path) switch
@@ -160,10 +201,10 @@ textarea{width:100%;min-height:74px;border-radius:14px;border:1px solid var(--li
 footer{color:var(--muted);font-size:12px;text-align:center;margin-top:18px}
 [hidden]{display:none!important}
 </style></head><body><main>
-<header><div class="pc">💻</div><div><h1><bdi>{{ALIAS}}</bdi></h1><div class="sub"><span class="dot"></span>متصل از طریق شبکهٔ محلی</div></div></header>
+<header><div class="pc">💻</div><div><h1><bdi>{{ALIAS}}</bdi></h1><div class="sub"><span class="dot" id="dot"></span><span id="link">متصل از طریق شبکهٔ محلی</span></div></div></header>
 
 <section {{HASFILES}}><h2>دریافت از رایانه <span class="n">{{COUNT}} فایل</span></h2>{{FILES}}
-<button class="btn ghost" id="all">دانلود همه</button></section>
+<button class="btn ghost" id="all" {{MANY}}>دانلود همه</button></section>
 
 <section><h2>ارسال به رایانه</h2>
 <label class="drop" id="drop"><span class="big">⇪</span><b>انتخاب عکس، ویدیو یا هر فایل</b><small>چند فایل را با هم انتخاب کنید · روی رایانه تأیید می‌شود</small>
@@ -179,36 +220,39 @@ footer{color:var(--muted);font-size:12px;text-align:center;margin-top:18px}
 const $=s=>document.querySelector(s),fa=n=>Number(n).toLocaleString('fa-IR');
 function size(b){const u=['بایت','کیلوبایت','مگابایت','گیگابایت'];let i=0;while(b>=1024&&i<3){b/=1024;i++}return fa(i?b.toFixed(b<10?1:0):b)+' '+u[i]}
 function say(t,k){const m=$('#msg');m.textContent=t;m.className='status show '+(k||'')}
-const info={alias:(/android/i.test(navigator.userAgent)?'گوشی اندروید':/iphone|ipad/i.test(navigator.userAgent)?'آیفون':'مرورگر'),version:'2.0',deviceModel:navigator.platform||null,deviceType:'web',fingerprint:''};
-$('#all')&&($('#all').onclick=()=>{document.querySelectorAll('a.file').forEach((a,i)=>setTimeout(()=>a.click(),i*900))});
+const ios=/iphone|ipad|ipod/i.test(navigator.userAgent)||(/macintosh/i.test(navigator.userAgent)&&navigator.maxTouchPoints>1);
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+const reasons={400:'رایانه این فهرست فایل را نپذیرفت؛ تعداد کمتری انتخاب کنید',403:'رایانه درخواست را نپذیرفت',404:'این صفحه قدیمی شده؛ کد QR را دوباره اسکن کنید',409:'رایانه مشغول انتقال دیگری است؛ کمی بعد امتحان کنید',413:'فهرست فایل خیلی بلند است؛ تعداد کمتری انتخاب کنید',429:'کمی صبر کنید و دوباره بزنید',500:'رایانه نتوانست در پوشهٔ دریافت بنویسد',507:'روی رایانه فضای کافی نیست'};
+const info={alias:(/android/i.test(navigator.userAgent)?'گوشی اندروید':ios?'آیفون':'مرورگر'),version:'2.0',deviceModel:navigator.platform||null,deviceType:'web',fingerprint:''};
+$('#all')&&($('#all').onclick=()=>{if(ios&&{{ZIP}}){location.href='all.zip';return}document.querySelectorAll('a.file').forEach((a,i)=>setTimeout(()=>a.click(),i*900))});
 const drop=$('#drop');['dragenter','dragover'].forEach(e=>drop.addEventListener(e,ev=>{ev.preventDefault();drop.classList.add('on')}));
 ['dragleave','drop'].forEach(e=>drop.addEventListener(e,ev=>{ev.preventDefault();drop.classList.remove('on')}));
 drop.addEventListener('drop',ev=>send([...ev.dataTransfer.files]));
 $('#pick').onchange=()=>{send([...$('#pick').files]);$('#pick').value=''};
 let current=null,busy=false;
 async function prepare(files){
- return fetch('prepare',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({info,files})});
+ const r=await fetch('prepare',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({info,files})});
+ if(r.status!==200)return{status:r.status};const a=await r.json();return{status:200,...a};
 }
 async function send(list){
  if(!list.length||busy)return;busy=true;drop.style.pointerEvents='none';
- const map={},ids=[];list.forEach((f,i)=>{const id='w'+i;ids.push(id);map[id]={id,fileName:f.name,size:f.size,fileType:f.type||'application/octet-stream'}});
+ const map={},ids=[];list.forEach((f,i)=>{const id='w'+i;ids.push(id);map[id]={id,fileName:f.name,size:f.size,fileType:f.type||'application/octet-stream',metadata:f.lastModified?{modified:new Date(f.lastModified).toISOString()}:undefined}});
  const box=$('#list');box.innerHTML=list.map((f,i)=>`<div class="row" id="r${i}"><div class="top"><bdi>${f.name.replace(/[<&>]/g,'')}</bdi><small>${size(f.size)}</small></div><div class="bar"><i></i></div></div>`).join('');
  say('روی رایانه درخواست را تأیید کنید…');
  let r;try{r=await prepare(map)}catch{say('ارتباط با رایانه برقرار نشد','bad');return done()}
- if(r.status==403){say('رایانه درخواست را نپذیرفت','bad');return done()}
- if(r.status==409){say('رایانه مشغول انتقال دیگری است؛ کمی بعد امتحان کنید','bad');return done()}
  if(r.status==204){say('ارسال شد ✓','ok');return done()}
- if(!r.ok){say('ارسال انجام نشد','bad');return done()}
- const s=await r.json();current=s.sessionId;$('#cancel').hidden=false;$('#total').hidden=false;
- const total=list.reduce((a,f)=>a+f.size,0);let base=0,t0=performance.now(),fails=0;say('در حال ارسال…');
+ if(r.status!=200){say(reasons[r.status]||'ارسال انجام نشد','bad');return done()}
+ const s=r;current=s.sessionId;$('#cancel').hidden=false;$('#total').hidden=false;
+ const total=list.reduce((a,f)=>a+f.size,0);let base=0,t0=performance.now(),fails=0;say('در حال ارسال… صفحهٔ گوشی را روشن نگه دارید.');
  for(let i=0;i<list.length;i++){
   const tok=s.files[ids[i]],row=$('#r'+i);if(!tok){row.classList.add('done');row.querySelector('i').style.width='100%';base+=list[i].size;continue}
-  const ok=await new Promise(res=>{const x=new XMLHttpRequest();current_x=x;
+  let ok=false;
+  for(let n=0;n<3&&!ok&&current;n++){if(n)await wait(1500*n);ok=await new Promise(res=>{const x=new XMLHttpRequest();current_x=x;
    x.open('POST',`upload?sessionId=${encodeURIComponent(s.sessionId)}&fileId=${ids[i]}&token=${tok}`);
    x.upload.onprogress=e=>{const p=e.loaded/list[i].size;row.querySelector('i').style.width=(p*100)+'%';
     const sent=base+e.loaded,sec=(performance.now()-t0)/1000;$('#tp').textContent=fa(Math.round(sent*100/Math.max(total,1)))+'٪ · '+size(sent)+' از '+size(total);
     $('#ts').textContent=sec>0.5?size(sent/sec)+'/ث':''};
-   x.onload=()=>res(x.status>=200&&x.status<300);x.onerror=x.onabort=()=>res(false);x.send(list[i])});
+   x.onload=()=>res(x.status>=200&&x.status<300);x.onerror=x.onabort=()=>res(false);x.send(list[i])})}
   base+=list[i].size;row.classList.add(ok?'done':'fail');row.querySelector('i').style.width='100%';if(!ok)fails++;
   if(!current)break;
  }
@@ -220,8 +264,13 @@ function done(){busy=false;current=null;drop.style.pointerEvents='';$('#cancel')
 $('#cancel').onclick=()=>{const id=current;current=null;current_x&&current_x.abort();if(id)fetch('cancel?sessionId='+encodeURIComponent(id),{method:'POST'})};
 $('#sendText').onclick=async()=>{const t=$('#text').value.trim();if(!t)return;$('#sendText').disabled=true;
  try{const r=await prepare({t:{id:'t',fileName:'message.txt',size:new Blob([t]).size,fileType:'text/plain',preview:t}});
-  say(r.status==204?'متن روی رایانه نمایش داده شد ✓':'ارسال متن انجام نشد',r.status==204?'ok':'bad');if(r.status==204)$('#text').value=''}
+  say(r.status==204?'متن روی رایانه نمایش داده شد ✓':(reasons[r.status]||'ارسال متن انجام نشد'),r.status==204?'ok':'bad');if(r.status==204)$('#text').value=''}
  catch{say('ارتباط با رایانه برقرار نشد','bad')}finally{$('#sendText').disabled=false}};
+// Files added on the PC later show up by themselves, unless something is being sent or typed.
+const version='{{VERSION}}';
+function online(ok,text){$('#dot').style.background=ok?'':'var(--bad)';$('#link').textContent=text||(ok?'متصل از طریق شبکهٔ محلی':'ارتباط با رایانه قطع است؛ پنجرهٔ «انتقال نزدیک» را باز نگه دارید')}
+setInterval(async()=>{if(busy||document.hidden)return;
+ try{const r=await fetch('version',{cache:'no-store'});online(r.ok,r.ok?'':reasons[404]);if(r.ok&&!busy&&!$('#text').value&&(await r.text())!==version)location.reload()}catch{online(false)}},4000);
 </script></body></html>
 """;
 }

@@ -45,7 +45,8 @@ public static class ThemePackage
         to.Dock = s.Dock; to.Dock.Pinned = pins;
         to.DockLivePreviews = s.DockLivePreviews;
         to.UiFontFamily = s.UiFontFamily; to.MatchWindowBorders = s.MatchWindowBorders; to.AnimateWallpaper = s.AnimateWallpaper;
-        to.Widgets.Surface = s.Widgets.Surface;
+        to.Widgets.Surface = s.Widgets.Surface; to.Widgets.Shape = s.Widgets.Shape;
+        to.Widgets.Effect = s.Widgets.Effect; to.Widgets.Opening = s.Widgets.Opening;
         to.Fences.IconStyle = s.Fences.IconStyle; to.Fences.BareIcons = s.Fences.BareIcons; to.Fences.FollowTheme = s.Fences.FollowTheme;
         to.ThemePresetId = null;
     }

@@ -9,9 +9,13 @@ namespace Shamsa.Services.Transfer;
 /// </summary>
 internal static class TransferHub
 {
-    static TransferNode? _node;
-    static Task<TransferNode>? _starting;
+    static volatile TransferNode? _node;
     static int _users;
+    // Start and stop never overlap: a new node waits until the old one has let go of the ports.
+    static readonly SemaphoreSlim Gate = new(1, 1);
+
+    /// <summary>Creates the node; replaced by tests.</summary>
+    internal static Func<Task<TransferNode>> Factory { get; set; } = TransferNode.CreateAsync;
 
     /// <summary>Set by the transfer window: shows the accept card, resolves to the save folder or null.</summary>
     public static Func<IncomingRequest, CancellationToken, Task<string?>>? Ask;
@@ -23,21 +27,22 @@ internal static class TransferHub
 
     public static async Task<TransferNode> AcquireAsync()
     {
-        _users++;
-        return await EnsureAsync();
+        Interlocked.Increment(ref _users);
+        try { return await EnsureAsync(); }
+        catch { Interlocked.Decrement(ref _users); throw; }
     }
 
     public static void Release()
     {
-        _users = Math.Max(0, _users - 1);
-        if (_users == 0 && !TransferSettings.Current.AlwaysOn) _ = StopAsync();
+        Interlocked.Decrement(ref _users);
+        _ = StopIfUnusedAsync();
     }
 
     /// <summary>Called at app start and when the "always visible" switch changes.</summary>
     public static void ApplyBackgroundSetting()
     {
         if (TransferSettings.Current.AlwaysOn) _ = EnsureSafeAsync();
-        else if (_users == 0) _ = StopAsync();
+        else _ = StopIfUnusedAsync();
     }
 
     static async Task EnsureSafeAsync()
@@ -46,37 +51,72 @@ internal static class TransferHub
         catch (Exception ex) { AppLog.Warn("Nearby transfer did not start: " + ex.Message); }
     }
 
-    static Task<TransferNode> EnsureAsync()
+    static async Task<TransferNode> EnsureAsync()
     {
-        if (_node != null) return Task.FromResult(_node);
-        return _starting ??= StartAsync();
-    }
-
-    static async Task<TransferNode> StartAsync()
-    {
+        await Gate.WaitAsync();
         try
         {
-            var node = await TransferNode.CreateAsync();
+            if (_node is { Disposed: false } running) return running;
+            var node = await Factory();
             node.Receiver.Approve = ApproveAsync;
-            node.Receiver.TextReceived += r => Ui(() => ShowText?.Invoke(r));
+            node.Receiver.TextReceived += r => _ = DeliverTextAsync(r);
             node.Receiver.SessionFinished += Finished;
             _node = node;
             AppLog.Info($"Nearby transfer on https:{node.Port} web:{node.WebPort} multicast:{node.MulticastListening}");
             return node;
         }
-        finally { _starting = null; }
+        finally { Gate.Release(); }
     }
 
+    /// <summary>Stops the node unless somebody asked for it again while this call was waiting.</summary>
+    internal static async Task StopIfUnusedAsync()
+    {
+        await Gate.WaitAsync();
+        try
+        {
+            if (Volatile.Read(ref _users) > 0 || TransferSettings.Current.AlwaysOn) return;
+            await DisposeNodeAsync();
+        }
+        finally { Gate.Release(); }
+    }
+
+    /// <summary>Stops the node whoever uses it (the app is closing).</summary>
     public static async Task StopAsync()
+    {
+        await Gate.WaitAsync();
+        try { await DisposeNodeAsync(); }
+        finally { Gate.Release(); }
+    }
+
+    static async Task DisposeNodeAsync()
     {
         var node = _node;
         _node = null;
-        if (node != null)
-            try { await node.DisposeAsync(); } catch (Exception ex) { AppLog.Warn("Nearby transfer stop: " + ex.Message); }
+        if (node == null) return;
+        try { await node.DisposeAsync(); } catch (Exception ex) { AppLog.Warn("Nearby transfer stop: " + ex.Message); }
+    }
+
+    /// <summary>Shows a received text; opens the window first when it is closed, otherwise the text would be lost.</summary>
+    static async Task DeliverTextAsync(IncomingRequest request)
+    {
+        var app = Application.Current;
+        if (app == null) return;
+        try
+        {
+            if (ShowText == null) await app.Dispatcher.InvokeAsync(() => { if (ShowText == null) OpenWindow?.Invoke(); });
+            for (int i = 0; ShowText == null && i < 50; i++) await Task.Delay(100);
+            Ui(() => ShowText?.Invoke(request));
+        }
+        catch (Exception ex) { AppLog.Warn("Received text was not shown: " + ex.Message); }
     }
 
     static async Task<string?> ApproveAsync(IncomingRequest request, CancellationToken ct)
     {
+        if (TransferSettings.IsTrusted(request.Verified))
+        {
+            Notifier.Show($"در حال دریافت {TransferProtocol.Fa(request.Files.Count)} فایل از «{request.Alias}» (دستگاه مورد اعتماد)…");
+            return TransferSettings.Current.SaveFolder;
+        }
         var ask = await Application.Current.Dispatcher.InvokeAsync(() =>
         {
             if (Ask == null) OpenWindow?.Invoke();
@@ -96,8 +136,14 @@ internal static class TransferHub
 
     static void Finished(TransferSession s)
     {
-        if (!s.Incoming || s.State != TransferState.Done) return;
-        var first = s.Items.FirstOrDefault()?.Path;
+        if (!s.Incoming) return;
+        var first = s.Items.FirstOrDefault(i => i.State == TransferState.Done)?.Path;
+        if (s.State != TransferState.Done)
+        {
+            // With the window closed nobody would ever know that something is missing.
+            if (Ask == null) Notifier.Show($"دریافت از «{s.PeerAlias}» کامل نشد: {s.Message}", first);
+            return;
+        }
         Notifier.Show($"{TransferProtocol.Fa(s.Items.Count)} فایل از «{s.PeerAlias}» دریافت شد.", first);
         if (TransferSettings.Current.OpenFolderWhenDone && first != null)
             Ui(() => ShellActions.RevealInExplorer(first));
@@ -115,12 +161,16 @@ internal static class TransferFirewall
     {
         try
         {
-            using var p = Process.Start(new ProcessStartInfo("netsh", $"advfirewall firewall show rule name=\"{RuleName}\"")
+            using var p = Process.Start(new ProcessStartInfo("netsh", $"advfirewall firewall show rule name=\"{RuleName}\" verbose")
             { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true });
             if (p == null) return true;
-            p.StandardOutput.ReadToEnd();
+            var output = p.StandardOutput.ReadToEnd();
             p.WaitForExit(4000);
-            return p.ExitCode == 0;
+            if (p.ExitCode != 0) return false;
+            // A rule left by another copy of the program does not let this one through. Console output garbles
+            // non-ASCII paths, so those are only checked by rule name.
+            var exe = Environment.ProcessPath;
+            return exe == null || exe.Any(c => c > 127) || output.Contains(exe, StringComparison.OrdinalIgnoreCase);
         }
         catch (Exception) { return true; } // unknown: don't nag
     }

@@ -324,6 +324,8 @@ public partial class App : Application
                 if (target.Kind == FileKind.Folder) _folderWindow?.ShowPreview(target);
                 else _previewWindow?.ShowPreview(target);
             }
+            else if (spec.Equals("launcher", StringComparison.OrdinalIgnoreCase))
+                _donutWindow?.OpenLauncher(new System.Windows.Point(700, 450));
             else if (spec.Equals("donut", StringComparison.OrdinalIgnoreCase))
             {
                 _donutWindow?.OpenAt(new System.Windows.Point(700, 450));
@@ -638,7 +640,7 @@ public partial class App : Application
 
         HideHoverPreview(releaseFileNow: true);
 
-        if (_donutWindow.IsVisible && _donutWindow.IsShortcutMode)
+        if (_donutWindow.IsVisible && (_donutWindow.IsShortcutMode || _donutWindow.IsLauncherMode))
         {
             _donutWindow.HideMenu();
             return;
@@ -646,10 +648,12 @@ public partial class App : Application
 
         var winPos = Forms.Cursor.Position;
         var cursorPos = new System.Windows.Point(winPos.X, winPos.Y);
+        IntPtr front = NativeMethods.GetForegroundWindow(); // now: finding files takes a moment
 
         var files = await _hoverWorker.RunAsync(() => _hoverService.GetTargetFilesForShortcut());
         if (files == null || files.Length == 0)
         {
+            if (SettingsService.Current.QuickAppsEnabled) { _donutWindow.OpenLauncher(cursorPos, front, ProgramRings.For(ProgramRings.ProcessOf(front))); return; }
             ShowNotification("ابتدا یک یا چند فایل را در File Explorer یا دسکتاپ انتخاب کنید (یا موس را روی فایل ببرید) و سپس شورتکات را بزنید.");
             return;
         }
@@ -734,12 +738,12 @@ public partial class App : Application
             HideHoverPreview(releaseFileNow: true);
             _donutHideAt = null;
 
-            if (_donutWindow != null && _donutWindow.IsVisible && !_donutWindow.IsShowingProgress && !_donutWindow.IsDemoMode && !_donutWindow.IsShortcutMode)
+            if (_donutWindow != null && _donutWindow.IsVisible && !_donutWindow.IsShowingProgress && !_donutWindow.IsDemoMode && !_donutWindow.IsShortcutMode && !_donutWindow.IsLauncherMode)
             {
                 if (tabDown && !_wasTabDown) _donutWindow.FlipFace();
                 if (escDown) _donutWindow.HideMenu();
             }
-            else if (!_donutOpenedThisDrag && ctrlDown && _donutWindow != null && !_donutWindow.IsShowingProgress && !_donutWindow.IsShortcutMode
+            else if (!_donutOpenedThisDrag && ctrlDown && _donutWindow != null && !_donutWindow.IsShowingProgress && !_donutWindow.IsShortcutMode && !_donutWindow.IsLauncherMode
                      && Distance(currentPos, _leftDownPos) > 12
                      && _pressOnShellItem is { IsCompletedSuccessfully: true, Result: true })
             {
@@ -752,7 +756,7 @@ public partial class App : Application
         }
         _wasTabDown = tabDown;
 
-        if (_donutWindow != null && _donutWindow.IsVisible && !_donutWindow.IsShowingProgress && !_donutWindow.IsDemoMode && !_donutWindow.IsShortcutMode)
+        if (_donutWindow != null && _donutWindow.IsVisible && !_donutWindow.IsShowingProgress && !_donutWindow.IsDemoMode && !_donutWindow.IsShortcutMode && !_donutWindow.IsLauncherMode)
         {
             _donutHideAt ??= DateTime.Now.AddMilliseconds(250);
             if (DateTime.Now >= _donutHideAt)
