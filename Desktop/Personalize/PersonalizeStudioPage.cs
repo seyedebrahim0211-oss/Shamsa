@@ -22,11 +22,12 @@ public static class PersonalizeStudioPage
     public static bool SafePreviewMode { get; set; }
 
     /// <summary>Entry point used by the Desktop Studio hub.</summary>
-    public static UIElement Build(DesktopSettings s, Action changed)
+    /// <param name="section">"windows" (icons, cursor …), "background" (wallpaper, slideshow, lock screen) or "accent" (Windows colours).</param>
+    public static UIElement Build(DesktopSettings s, Action changed, string section = "windows")
     {
         var host = new Border { FlowDirection = FlowDirection.RightToLeft };
         host.SetResourceReference(TextElement.FontFamilyProperty, "UiFont");
-        var page = new Page(host, s, changed);
+        var page = new Page(host, s, changed, section);
         page.Render();
         return host;
     }
@@ -36,9 +37,9 @@ public static class PersonalizeStudioPage
         private readonly Border _host;
         private readonly DesktopSettings _s;
         private readonly Action _changed;
-        private double _scroll;
+        private readonly string _section;
 
-        public Page(Border host, DesktopSettings s, Action changed) { _host = host; _s = s; _changed = changed; }
+        public Page(Border host, DesktopSettings s, Action changed, string section) { _host = host; _s = s; _changed = changed; _section = section; }
 
         public void Render()
         {
@@ -48,24 +49,15 @@ public static class PersonalizeStudioPage
                 try { root.Children.Add(section()); }
                 catch (Exception ex) { AppLog.Error("Personalize section failed", ex); root.Children.Add(Wrap(Card("این بخش بارگذاری نشد", ex.Message))); }
             }
-            Add(Hero);
-            Add(IconsCard);
-            Add(IconThemesCard);
-            Add(LayoutCard);
-            Add(WallpaperCard);
-            Add(PhotoshopCard);
-            Add(SlideshowCard);
-            Add(LockScreenCard);
-            Add(AccentCard);
-            Add(CursorCard);
-            Add(ShortcutsCard);
-            Add(ThemeFileCard);
-
-            var sv = new ScrollViewer { Content = root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
-            double restore = _scroll;
-            sv.Loaded += (_, _) => sv.ScrollToVerticalOffset(restore);
-            sv.ScrollChanged += (_, e) => _scroll = e.VerticalOffset;
-            _host.Child = sv;
+            Func<UIElement>[] sections = _section switch
+            {
+                "background" => new Func<UIElement>[] { WallpaperCard, GalleryCard, MotionCard, SlideshowCard, LockScreenCard, PhotoshopCard },
+                "accent" => new Func<UIElement>[] { AccentCard },
+                _ => new Func<UIElement>[] { Hero, IconsCard, IconThemesCard, LayoutCard, CursorCard, ShortcutsCard, ThemeFileCard }
+            };
+            foreach (var section in sections) Add(section);
+            // No ScrollViewer here: the studio scrolls the page, and a nested one swallowed the mouse wheel.
+            _host.Child = root;
         }
 
         /// <summary>Runs a change all-or-nothing, logs and reports errors in Persian, then refreshes the page.</summary>
@@ -104,7 +96,7 @@ public static class PersonalizeStudioPage
 
             var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 0, 0) };
             text.Children.Add(new TextBlock { Text = "شخصی‌سازی ویندوز", FontSize = 22, FontWeight = FontWeights.Bold });
-            text.Children.Add(Muted("آیکن‌های دسکتاپ، تصویر زمینه، صفحه قفل، رنگ، نشانگر ماوس و تم — همه در یک صفحه. " +
+            text.Children.Add(Muted("آیکن‌های دسکتاپ، نشانگر ماوس، میانبرها و فایل تم. تصویر زمینه در بخش «پس‌زمینه» و رنگ‌ها در بخش «تم و ظاهر» است. " +
                                     "همه تغییرها فقط برای حساب شما اعمال می‌شوند و قبل از اولین تغییر، مقدار اصلی ذخیره می‌شود."));
             var row = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
             int count = PersonalizeStore.Data.Originals.Count;
@@ -155,9 +147,9 @@ public static class PersonalizeStudioPage
             if (!SafePreviewMode)
             {
                 var a = PersonalizeStore.Data.Applied;
-                if (a.SolidColorHex != null) return new SolidColorBrush(DesktopTheme.ParseColor(a.SolidColorHex, Colors.Black));
                 var img = LoadThumb(WallpaperService.CurrentWallpaper(), decodeWidth);
                 if (img != null) return new ImageBrush(img) { Stretch = Stretch.UniformToFill };
+                if (a.SolidColorHex != null) return new SolidColorBrush(DesktopTheme.ParseColor(a.SolidColorHex, Colors.Black));
                 var bg = PersonalizeStore.Read(@"Control Panel\Colors", "Background") as string;
                 var p = bg?.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(x => byte.TryParse(x, out var v) ? v : (byte)0).ToArray();
                 if (p is { Length: 3 }) return new SolidColorBrush(Color.FromRgb(p[0], p[1], p[2]));
@@ -175,7 +167,7 @@ public static class PersonalizeStudioPage
             try
             {
                 var bi = new BitmapImage();
-                bi.BeginInit(); bi.CacheOption = BitmapCacheOption.OnLoad; bi.DecodePixelWidth = width; bi.UriSource = new Uri(path); bi.EndInit(); bi.Freeze();
+                bi.BeginInit(); bi.CacheOption = BitmapCacheOption.OnLoad; bi.CreateOptions = BitmapCreateOptions.IgnoreImageCache; bi.DecodePixelWidth = width; bi.UriSource = new Uri(path); bi.EndInit(); bi.Freeze();
                 return bi;
             }
             catch { return null; }
@@ -345,12 +337,12 @@ public static class PersonalizeStudioPage
 
         private UIElement WallpaperCard()
         {
-            var card = Card("تصویر زمینه");
+            var card = Card("پس‌زمینهٔ فعلی", "یک عکس از رایانه، یک رنگ ساده یا یکی از تصویرهای نگارخانه را انتخاب کنید؛ همان لحظه روی دسکتاپ می‌نشیند.");
             var grid = new Grid();
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-            var thumb = new Border { Width = 220, Height = 124, CornerRadius = new CornerRadius(10), Background = WallpaperBrush(440), BorderThickness = new Thickness(1) };
+            var thumb = new Border { Width = 320, Height = 180, CornerRadius = new CornerRadius(12), Background = WallpaperBrush(640), BorderThickness = new Thickness(1), VerticalAlignment = VerticalAlignment.Top, FlowDirection = FlowDirection.LeftToRight };
             thumb.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
             if (SafePreviewMode) thumb.Child = new TextBlock { Text = "پیش‌نمایش", Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Opacity = 0.8 };
             grid.Children.Add(thumb);
@@ -364,17 +356,22 @@ public static class PersonalizeStudioPage
             var row = new WrapPanel();
             row.Children.Add(Btn("انتخاب تصویر…", () =>
             {
-                var dlg = new OpenFileDialog { Title = "تصویر زمینه", Filter = "تصاویر|*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.jfif;*.webp" };
+                var dlg = new OpenFileDialog { Title = "تصویر زمینه", Filter = WallpaperService.DialogFilter };
                 if (dlg.ShowDialog(Window.GetWindow(_host)) != true) return;
                 var f = (WallpaperFit)((ComboBoxItem)fit.SelectedItem).Tag;
                 Do("تغییر تصویر زمینه", () => WallpaperService.SetStaticWallpaper(dlg.FileName, f));
             }, "AccentButton"));
-            row.Children.Add(Btn("اعمال نحوه نمایش", () =>
+            fit.SelectionChanged += (_, _) =>
             {
-                string cur = PersonalizeStore.Data.Applied.WallpaperPath ?? WallpaperService.CurrentWallpaper();
-                if (string.IsNullOrWhiteSpace(cur) || !File.Exists(cur)) { Info("تصویر زمینه فعلی پیدا نشد؛ ابتدا یک تصویر انتخاب کنید."); return; }
+                // Without a picture the choice is simply used for the next one.
+                if (SafePreviewMode || WallpaperService.ActiveImage() is not { } cur) return;
                 var f = (WallpaperFit)((ComboBoxItem)fit.SelectedItem).Tag;
                 Do("تغییر نحوه نمایش تصویر زمینه", () => WallpaperService.SetWallpaper(cur, f));
+            };
+            row.Children.Add(Btn("ارسال این تصویر به گوشی", () =>
+            {
+                if (WallpaperService.ActiveImage() is { } cur) Shamsa.Views.PhoneWindow.Open(new[] { cur });
+                else Info("اکنون عکسی روی دسکتاپ نیست.");
             }));
             right.Children.Add(row);
 
@@ -394,8 +391,23 @@ public static class PersonalizeStudioPage
             Grid.SetColumn(right, 1);
             grid.Children.Add(right);
             card.Children.Add(grid);
+            return Wrap(card);
+        }
+
+        private UIElement MotionCard()
+        {
+            var card = Card("پس‌زمینهٔ زنده");
             card.Children.Add(Toggle("حرکت آرام پس‌زمینه", "در حالت «پر کردن» روی نمایشگر انتخابی فعال است. هنگام بازی تمام‌صفحه یا استفاده از باتری مکث می‌کند.", _s.AnimateWallpaper,
                 enabled => { _s.AnimateWallpaper = enabled; _changed(); }));
+            card.Children.Add(Toggle("باران، برف و ابر مطابق هوای شهر", "برای گرفتن هوا فقط مختصات شهر به Open-Meteo فرستاده می‌شود.", _s.WeatherWallpaper.Enabled,
+                enabled => { _s.WeatherWallpaper.Enabled = enabled; _changed(); }));
+            card.Children.Add(new WrapPanel { Children = { Btn("تنظیم آب‌وهوا…", () => DesktopEvents.RequestStudio("weatherwall")) } });
+            return Wrap(card);
+        }
+
+        private UIElement GalleryCard()
+        {
+            var card = Card("تصویرهای نگارخانه", "با یک کلیک فقط پس‌زمینه عوض می‌شود. برای هماهنگ شدن رنگ همهٔ بخش‌ها به «تم و ظاهر» بروید.");
             var gallery = new WrapPanel();
             foreach (var p in DesktopThemePresets.All.Where(p => p.Wallpaper != null))
             {
@@ -403,13 +415,12 @@ public static class PersonalizeStudioPage
                 preview.Children.Add(DesktopThemePresets.Swatch(p, false));
                 preview.Children.Add(new TextBlock { Text = p.Name, Margin = new Thickness(2, 4, 2, 0) });
                 var b = Btn(p.Name, () => Do("تغییر تصویر زمینه", () =>
-                    WallpaperService.SetStaticWallpaper(p.DisplayWallpaper!, (WallpaperFit)((ComboBoxItem)fit.SelectedItem).Tag)));
+                    WallpaperService.SetStaticWallpaper(p.DisplayWallpaper!, WallpaperService.CurrentFit())));
                 b.Content = preview; b.Width = 150; b.HorizontalContentAlignment = HorizontalAlignment.Stretch;
                 b.ToolTip = p.Description;
                 System.Windows.Automation.AutomationProperties.SetName(b, "انتخاب تصویر زمینهٔ " + p.Name);
                 gallery.Children.Add(b);
             }
-            card.Children.Add(new TextBlock { Text = "پس‌زمینه‌های سه‌بعدی نگارخانه", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 14, 0, 4) });
             card.Children.Add(gallery);
             return Wrap(card);
         }
@@ -535,7 +546,11 @@ public static class PersonalizeStudioPage
                 try
                 {
                     string file = await WallpaperService.DownloadBingAsync();
-                    Do("تصویر روز بینگ", () => WallpaperService.SetWallpaper(file, Enum.TryParse<WallpaperFit>(PersonalizeStore.Data.Applied.WallpaperStyle, out var f) ? f : WallpaperFit.Fill));
+                    Do("تصویر روز بینگ", () =>
+                    {
+                        if (ss.BingDaily) WallpaperService.SetWallpaper(file, WallpaperService.CurrentFit());
+                        else WallpaperService.SetStaticWallpaper(file, WallpaperService.CurrentFit());
+                    });
                 }
                 catch (Exception ex) { AppLog.Warn("Bing: " + ex.Message); Info("دریافت تصویر از بینگ ممکن نشد (اتصال اینترنت را بررسی کنید).\n" + ex.Message); }
             });
@@ -593,7 +608,7 @@ public static class PersonalizeStudioPage
             }));
             row.Children.Add(Btn("رنگ از روی والپیپر", () =>
             {
-                string wp = PersonalizeStore.Data.Applied.WallpaperPath ?? WallpaperService.CurrentWallpaper();
+                string wp = WallpaperService.CurrentWallpaper();
                 var c = WallpaperService.DominantColor(wp);
                 if (c == null) { Info("رنگ غالب تصویر زمینه پیدا نشد (شاید رنگ ساده انتخاب شده باشد)."); return; }
                 Do("رنگ تأکیدی از تصویر زمینه", () => AccentService.SetAccent(c.Value));
@@ -680,7 +695,7 @@ public static class PersonalizeStudioPage
 
         private UIElement ThemeFileCard()
         {
-            var card = Card("تم نگارخانه (‎.negar‎)", "تصویر زمینه، رنگ، آیکن‌ها، نشانگر و تنظیمات دسکتاپ نگارخانه را در یک فایل ذخیره کنید یا تم دیگران را بارگذاری کنید.");
+            var card = Card("تم نگارخانه (‎.negar‎)", "تصویر زمینه، رنگ، آیکن‌ها، نشانگر و ظاهر دسکتاپ نگارخانه را در یک فایل ذخیره کنید یا تم دیگران را بارگذاری کنید. یادداشت‌ها، یادآورها و مسیر فایل‌های شما داخل فایل تم نمی‌رود.");
             var row = new WrapPanel();
             row.Children.Add(Btn("ذخیره تم فعلی…", () =>
             {
@@ -712,11 +727,10 @@ public static class PersonalizeStudioPage
                 if (m.Icons.Count > 0) parts.Add($"{Fa(m.Icons.Count)} آیکن");
                 if (m.CursorScheme != null) parts.Add("نشانگر ماوس");
                 if (!Confirm($"تم «{m.Name}» شامل: {string.Join("، ", parts.DefaultIfEmpty("—"))}\n\nاعمال شود؟ (همه موارد قابل بازگشت هستند)")) return;
-                bool desk = m.HasDesktopSettings && Confirm("این تم تنظیمات دسکتاپ نگارخانه (نوار بالا، داک و …) را هم دارد. آن‌ها هم جایگزین شوند؟");
+                bool desk = m.HasDesktopSettings && Confirm("این تم تنظیمات دسکتاپ نگارخانه (نوار بالا، داک و …) را هم دارد. آن‌ها هم جایگزین شوند؟ (برنامه‌های داک، ویجت‌ها، یادداشت‌ها و گروه‌های شما دست نمی‌خورند)");
                 var errors = ThemePackage.Apply(m, folder, desk, imported =>
                 {
-                    foreach (var p in typeof(DesktopSettings).GetProperties().Where(p => p.CanRead && p.CanWrite))
-                        p.SetValue(_s, p.GetValue(imported));
+                    ThemePackage.CopyLook(imported, _s);
                     _changed();
                 });
                 Info(errors.Count == 0 ? "تم اعمال شد." : "تم با این خطاها اعمال شد:\n• " + string.Join("\n• ", errors));

@@ -92,12 +92,14 @@ public static class DesktopFeature
         {
             try
             {
-                if (s.Enabled && s.Fences.AvoidOverlap && m.Id is ("widgets" or "fences"))
+                if ((s.Enabled || s.Widgets.Enabled) && s.Fences.AvoidOverlap && m.Id is ("widgets" or "fences"))
                 {
                     if (placed == null)
                     {
                         placed = s.Clone();
-                        DesktopPlacement.Arrange(placed, DesktopDisplay.PlacementArea(s));
+                        // Without the full environment there are no groups or bars that need room.
+                        if (!s.Enabled) placed.Fences.Enabled = placed.Dock.Enabled = placed.TopBar.Enabled = false;
+                        DesktopPlacement.Arrange(placed, DesktopDisplay.PlacementArea(placed));
                     }
                     m.Apply(placed);
                 }
@@ -125,6 +127,7 @@ public static class DesktopFeature
             var s = DesktopSettingsStore.Current.Clone();
             s.Enabled = false;
             s.HideWindowsTaskbar = false;
+            s.Widgets.Enabled = s.AnimateWallpaper = s.WeatherWallpaper.Enabled = false;
             DesktopSettingsStore.Save(s);
         }
     }

@@ -3,8 +3,8 @@
 ============================================================
 
 ۱. پیش‌نیازها (فقط یک بار روی ویندوز نصب کنید):
-   در PowerShell دستور زیر را بزنید تا .NET 8 و Git خودکار نصب شوند:
-   winget install -e --id Microsoft.DotNet.SDK.8; winget install -e --id Git.Git
+   در PowerShell دستور زیر را بزنید تا .NET 10 و Git خودکار نصب شوند:
+   winget install -e --id Microsoft.DotNet.SDK.10; winget install -e --id Git.Git
 
 ۲. اجرای برنامه روی سیستم خودتان:
    - فایل ZIP را اکسترکت کنید و وارد پوشه Shamsa شوید.

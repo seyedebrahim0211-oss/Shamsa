@@ -22,17 +22,67 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Phone companion (android/). It is part of the release only when the signing secrets exist, because Android accepts
+  # an update only from the same key: ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS.
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      signed: ${{ steps.key.outputs.signed }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Unit tests and debug build
+        working-directory: android
+        run: gradle --no-daemon testDebugUnitTest assembleDebug
+      - name: Signing key
+        id: key
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE" ]; then echo "::warning::No Android signing key: the release will not contain the phone app."; echo "signed=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.p12"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+      - name: Signed release build
+        if: steps.key.outputs.signed == 'true'
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          export ANDROID_KEYSTORE_FILE="$RUNNER_TEMP/release.p12"
+          gradle --no-daemon assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk ../Negarkhaneh-Android.apk
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs ../Negarkhaneh-Android.apk
+          rm -f "$ANDROID_KEYSTORE_FILE"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+      - uses: actions/upload-artifact@v7
+        if: steps.key.outputs.signed == 'true'
+        with:
+          name: android-release
+          path: Negarkhaneh-Android.apk
+
   windows-release:
+    needs: android
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Setup .NET 8
+      - name: Setup .NET 10
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: '10.0.x'
 
       # Single source of truth: <Version> in Shamsa.csproj. Bump it to ship an update;
       # installed copies detect the higher GitHub release and update themselves in-app.
@@ -49,7 +99,7 @@ jobs:
             $m = [regex]::Match($text, "(?ms)^## \[?v?$([regex]::Escape($version))\]?.*?$\r?\n(.*?)(?=^## |\z)")
             if ($m.Success) { $notes = $m.Groups[1].Value.Trim() }
           }
-          $notes += "`n`n---`nنصب‌کننده کامل ویندوز ۱۰/۱۱ (۶۴ بیتی)، بستهٔ کوچک به‌روزرسانی (بدون FFmpeg)، نسخه پرتابل، update.json و فایل SHA256SUMS. نسخه‌های نصب‌شده از داخل برنامه (تنظیمات › به‌روزرسانی) به‌روز می‌شوند. فایل نصب امضای دیجیتال کد ندارد؛ SmartScreen ممکن است هشدار دهد."
+          $notes += "`n`n---`nنصب‌کنندهٔ سبک ویندوز ۱۰/۱۱ (۶۴ بیتی؛ FFmpeg و VLC هنگام نیاز دانلود می‌شوند)، نسخهٔ پرتابل کامل برای رایانهٔ بدون اینترنت، update.json و فایل SHA256SUMS. نسخه‌های نصب‌شده از داخل برنامه (تنظیمات › به‌روزرسانی) به‌روز می‌شوند. فایل نصب امضای دیجیتال کد ندارد؛ SmartScreen ممکن است هشدار دهد."
           Set-Content -Path release-notes.md -Value $notes -Encoding utf8
           $exists = $false
           gh release view "v$version" --repo "${{ github.repository }}" *> $null
@@ -59,8 +109,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 
-      # FFmpeg ships inside the app (publish/ffmpeg) so conversion, compression and trimming work
-      # right after installation. Pinned build, verified by SHA256 (GPL — see publish/ffmpeg/LICENSE).
+      # FFmpeg ships in the portable zip only; the installed app downloads this same file (FfmpegManager.Package). Pinned build, verified by SHA256 (GPL — see publish/ffmpeg/LICENSE).
       # Fetched before the tests so the real-FFmpeg integration tests run in CI too.
       - name: Cache FFmpeg build
         uses: actions/cache@v6
@@ -176,7 +225,6 @@ jobs:
           Copy-Item (Join-Path $bin "*.dll") $dest
           $lic = Get-ChildItem (Split-Path $bin -Parent) -File -Filter "LICENSE*" | Select-Object -First 1
           if ($lic) { Copy-Item $lic.FullName (Join-Path $dest "LICENSE.txt") }
-          # Read by the app's updater: the small update package is used only when this matches the release's FFmpeg.
           Set-Content -Path (Join-Path $dest "VERSION.txt") -Value "9.1" -Encoding ascii -NoNewline
           $out = & "$dest/ffmpeg.exe" -hide_banner -version
           if ($LASTEXITCODE -ne 0 -or -not ($out -match 'ffmpeg version')) { throw "Bundled ffmpeg.exe does not run" }
@@ -190,6 +238,13 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
 
+      - name: Add the Android app
+        if: needs.android.outputs.signed == 'true'
+        uses: actions/download-artifact@v5
+        with:
+          name: android-release
+          path: dist
+
       - name: Compile installers, update manifest and checksums
         shell: pwsh
         env:
@@ -200,14 +255,10 @@ jobs:
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           & $iscc "/DMyAppVersion=$v" installer/Shamsa.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          # Small update package: same app without FFmpeg, for installs that already have this FFmpeg.
-          & $iscc "/DMyAppVersion=$v" "/DUpdatePackage" installer/Shamsa.iss
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $setup = "dist/Shamsa-Setup-v$v-win-x64.exe"
-          $small = "dist/Shamsa-Update-v$v-win-x64.exe"
-          if (!(Test-Path $setup) -or !(Test-Path $small)) { throw "Installer missing" }
+          if (!(Test-Path $setup)) { throw "Installer missing" }
           if ("${{ steps.sign.outputs.enabled }}" -eq "true") {
-            & "${{ steps.sign.outputs.signtool }}" sign /fd SHA256 /f "${{ steps.sign.outputs.pfx }}" /p $env:PFX_PASS /tr http://timestamp.digicert.com /td SHA256 $setup $small
+            & "${{ steps.sign.outputs.signtool }}" sign /fd SHA256 /f "${{ steps.sign.outputs.pfx }}" /p $env:PFX_PASS /tr http://timestamp.digicert.com /td SHA256 $setup
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           Copy-Item "Shamsa-v$v-win-x64-portable.zip" dist/
@@ -261,9 +312,9 @@ jobs:
           body_path: release-notes.md
           files: |
             dist/Shamsa-Setup-v${{ steps.meta.outputs.version }}-win-x64.exe
-            dist/Shamsa-Update-v${{ steps.meta.outputs.version }}-win-x64.exe
             dist/Shamsa-v${{ steps.meta.outputs.version }}-win-x64-portable.zip
             dist/update.json
             dist/SHA256SUMS.txt
             dist/SHA256SUMS.txt.sig
+            ${{ needs.android.outputs.signed == 'true' && 'dist/Negarkhaneh-Android.apk' || '' }}
           fail_on_unmatched_files: true

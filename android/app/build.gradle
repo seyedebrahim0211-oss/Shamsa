@@ -1,0 +1,55 @@
+plugins { id 'com.android.application' }
+
+// One version for both apps: <Version> in Shamsa.csproj.
+def m = (new File(rootDir.parentFile, 'Shamsa.csproj').getText('UTF-8') =~ /<Version>(\d+)\.(\d+)\.(\d+)<\/Version>/)
+if (!m.find()) throw new GradleException('No <Version> in Shamsa.csproj')
+def major = m.group(1) as int
+def minor = m.group(2) as int
+def patch = m.group(3) as int
+def store = System.getenv('ANDROID_KEYSTORE_FILE')
+
+android {
+    namespace 'ir.negarkhaneh.phone'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'ir.negarkhaneh.phone'
+        minSdk 29
+        targetSdk 34
+        versionCode major * 10000 + minor * 100 + patch
+        versionName "${major}.${minor}.${patch}"
+    }
+    signingConfigs {
+        if (store) {
+            release {
+                storeFile new File(store)
+                storePassword System.getenv('ANDROID_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('ANDROID_KEY_ALIAS')
+                keyPassword System.getenv('ANDROID_KEY_PASSWORD') ?: System.getenv('ANDROID_KEYSTORE_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+            if (store) signingConfig signingConfigs.release
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+        encoding 'UTF-8'
+    }
+    buildFeatures { buildConfig true }
+    lint { checkReleaseBuilds false }
+}
+
+dependencies {
+    // Hardware video compression. Everything else uses only what is already in Android.
+    implementation 'androidx.media3:media3-transformer:1.4.1'
+    implementation 'androidx.media3:media3-effect:1.4.1'
+    implementation 'androidx.media3:media3-common:1.4.1'
+    implementation 'androidx.annotation:annotation-experimental:1.4.1'
+    testImplementation 'junit:junit:4.13.2'
+}

@@ -6,8 +6,8 @@ using Shamsa.Services;
 namespace Shamsa.Views;
 
 /// <summary>
-/// Shown when the FFmpeg engine is missing (portable copy, damaged install or a deleted folder):
-/// on launch and before any action that needs it. Installs the engine with one click,
+/// Installs the media engines the installer does not carry (FFmpeg for conversions, VLC for live playback):
+/// offered once after installation and before any action that needs one. Works with one click,
 /// or copies a user-chosen ffmpeg.exe (with its DLLs) into the app's data folder.
 /// </summary>
 public sealed class FfmpegSetupWindow : Window
@@ -21,13 +21,15 @@ public sealed class FfmpegSetupWindow : Window
     private readonly Button _later;
     private CancellationTokenSource? _cts;
     private bool _busy;
+    private readonly bool _ffmpeg, _vlc;
 
     public bool Installed { get; private set; }
 
-    private FfmpegSetupWindow(string? reason)
+    private FfmpegSetupWindow(string? reason, bool ffmpeg, bool vlc)
     {
+        (_ffmpeg, _vlc) = (ffmpeg, vlc);
         ToolUi.Style(this);
-        Title = "نگارخانه — موتور FFmpeg";
+        Title = "نگارخانه — موتورهای رسانه";
         Width = 520;
         SizeToContent = SizeToContent.Height;
         ResizeMode = ResizeMode.NoResize;
@@ -41,19 +43,22 @@ public sealed class FfmpegSetupWindow : Window
         header.Children.Add(new Border
         {
             Width = 46, Height = 46, CornerRadius = new CornerRadius(23),
-            Background = ToolUi.Frozen("#33F43F5E"), BorderBrush = ToolUi.Danger, BorderThickness = new Thickness(1.5),
-            Child = new TextBlock { Text = "!", FontSize = 24, FontWeight = FontWeights.Bold, Foreground = ToolUi.Danger,
+            Background = ToolUi.Frozen("#3314B8A6"), BorderBrush = ToolUi.Success, BorderThickness = new Thickness(1.5),
+            Child = new TextBlock { Text = "↓", FontSize = 24, FontWeight = FontWeights.Bold, Foreground = ToolUi.Success,
                 HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
         });
         var titles = new StackPanel { Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-        titles.Children.Add(ToolUi.Label("موتور FFmpeg نصب نیست", 18, ToolUi.Text, FontWeights.Bold));
-        titles.Children.Add(ToolUi.Label("بخش ضروری نگارخانه برای کار با ویدیو، صدا و عکس", 12, ToolUi.Muted));
+        titles.Children.Add(ToolUi.Label(ffmpeg && vlc ? "موتورهای رسانه را نصب کنیم؟" : ffmpeg ? "موتور FFmpeg نصب نیست" : "پخش‌کنندهٔ VLC نصب نیست", 18, ToolUi.Text, FontWeights.Bold));
+        titles.Children.Add(ToolUi.Label("برای سبک ماندن فایل نصب، جداگانه و فقط یک بار دانلود می‌شوند", 12, ToolUi.Muted));
         header.Children.Add(titles);
         root.Children.Add(header);
 
         string body = (string.IsNullOrWhiteSpace(reason) ? string.Empty : reason + "\n\n") +
-            "بدون FFmpeg این بخش‌ها کار نمی‌کنند: تبدیل فرمت، کم‌حجم‌سازی ویدیو و عکس و صدا، برش ویدیو و صوت، " +
-            "ضبط صفحه و ساخت GIF. نصب خودکار حدود ۱۲۰ مگابایت دانلود دارد و فقط یک بار انجام می‌شود.";
+            string.Join("\n\n", new[]
+            {
+                ffmpeg ? "FFmpeg (حدود ۱۰۰ مگابایت): تبدیل فرمت، کم‌حجم‌سازی، برش ویدیو و صوت، ضبط صفحه و ساخت GIF." : null,
+                vlc ? "VLC (حدود ۹۰ مگابایت): پخش زندهٔ ویدیو کنار موس و در پنجرهٔ برش. بدون آن تصویر ثابت نشان داده می‌شود." : null
+            }.Where(x => x != null));
         root.Children.Add(ToolUi.Card(ToolUi.Label(body, 13, ToolUi.Text)));
 
         _status = ToolUi.Label(string.Empty, 12, ToolUi.Muted);
@@ -65,12 +70,12 @@ public sealed class FfmpegSetupWindow : Window
         root.Children.Add(_bar);
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 16, 0, 0) };
-        _install = ToolUi.Button("نصب خودکار", primary: true, (_, _) => _ = InstallAsync());
+        _install = ToolUi.Button(ffmpeg && vlc ? "نصب هر دو" : "نصب خودکار", primary: true, (_, _) => _ = InstallAsync());
         _pick = ToolUi.Button("انتخاب ffmpeg.exe…", onClick: (_, _) => PickManual());
         _later = ToolUi.Button("بعداً", onClick: (_, _) => CancelOrClose());
         _install.Margin = new Thickness(0);
         buttons.Children.Add(_install);
-        buttons.Children.Add(_pick);
+        if (ffmpeg) buttons.Children.Add(_pick);
         buttons.Children.Add(_later);
         root.Children.Add(buttons);
 
@@ -82,12 +87,21 @@ public sealed class FfmpegSetupWindow : Window
         Closed += (_, _) => { if (ReferenceEquals(_open, this)) _open = null; };
     }
 
-    /// <summary>Called once after launch: warns (non-blocking) when the engine is missing.</summary>
+    /// <summary>Called after launch: offers the missing engines (non-blocking), one time only.</summary>
     public static void ShowStartupCheckIfMissing()
     {
-        if (FfmpegManager.GetFfmpegPath(refresh: true) != null) return;
-        AppLog.Warn("FFmpeg missing at startup; showing setup window.");
-        ShowWindow(null, modal: false);
+        if (SettingsService.Current.EnginesOffered) return;
+        bool ffmpeg = FfmpegManager.GetFfmpegPath(refresh: true) == null, vlc = !VlcManager.IsAvailable;
+        if (!ffmpeg && !vlc) return;
+        SettingsService.Update(s => s.EnginesOffered = true);
+        ShowWindow(null, modal: false, ffmpeg, vlc);
+    }
+
+    /// <summary>True when the VLC engine is ready; otherwise asks to install it (modal).</summary>
+    public static bool EnsureVlc(string? reason = null)
+    {
+        if (!VlcManager.IsAvailable) ShowWindow(reason, modal: true, ffmpeg: false, vlc: true);
+        return VlcManager.IsAvailable;
     }
 
     /// <summary>
@@ -96,11 +110,11 @@ public sealed class FfmpegSetupWindow : Window
     public static bool EnsureAvailable(string? reason = null)
     {
         if (FfmpegManager.GetFfmpegPath(refresh: true) != null) return true;
-        var w = ShowWindow(reason ?? "این کار به موتور FFmpeg نیاز دارد.", modal: true);
+        var w = ShowWindow(reason ?? "این کار به موتور FFmpeg نیاز دارد.", modal: true, ffmpeg: true, vlc: false);
         return w?.Installed == true || FfmpegManager.GetFfmpegPath(refresh: true) != null;
     }
 
-    private static FfmpegSetupWindow? ShowWindow(string? reason, bool modal)
+    private static FfmpegSetupWindow? ShowWindow(string? reason, bool modal, bool ffmpeg, bool vlc)
     {
         if (_open != null)
         {
@@ -108,7 +122,7 @@ public sealed class FfmpegSetupWindow : Window
             return _open;
         }
 
-        var w = _open = new FfmpegSetupWindow(reason);
+        var w = _open = new FfmpegSetupWindow(reason, ffmpeg, vlc);
         if (modal) w.ShowDialog();
         else w.Show();
         return w;
@@ -137,19 +151,22 @@ public sealed class FfmpegSetupWindow : Window
             }
         });
 
-        var (ok, message) = await FfmpegManager.DownloadFfmpegAsync(progress, _cts.Token);
+        bool ok = true;
+        string message = string.Empty;
+        if (_ffmpeg && FfmpegManager.GetFfmpegPath(refresh: true) == null) (ok, message) = await FfmpegManager.DownloadFfmpegAsync(progress, _cts.Token);
+        if (ok && _vlc) (ok, message) = await VlcManager.DownloadAsync(progress, _cts.Token);
         _busy = false;
         _bar.IsIndeterminate = false;
         _later.Content = ok ? "بستن" : "بعداً";
         _status.Text = message;
 
-        if (ok && FfmpegManager.GetFfmpegPath(refresh: true) != null)
+        if (ok && (!_ffmpeg || FfmpegManager.GetFfmpegPath(refresh: true) != null) && (!_vlc || VlcManager.IsAvailable))
         {
             Installed = true;
             _bar.Value = 1;
             _status.Foreground = ToolUi.Success;
-            _status.Text = "✓ FFmpeg نصب شد و آماده است.";
-            Notifier.Show("موتور FFmpeg نصب شد؛ تبدیل، کم‌حجم‌سازی، برش و ضبط آماده‌اند.");
+            _status.Text = "✓ نصب شد و آماده است.";
+            Notifier.Show(_ffmpeg ? "موتور FFmpeg نصب شد؛ تبدیل، کم‌حجم‌سازی، برش و ضبط آماده‌اند." : "پخش‌کنندهٔ VLC نصب شد؛ پخش زندهٔ ویدیو آماده است.");
             await Task.Delay(1100);
             if (IsLoaded) Finish(true);
             return;

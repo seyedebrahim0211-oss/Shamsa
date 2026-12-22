@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -186,7 +186,7 @@ internal sealed class ControlCenterWindow : Window
         _ = Task.Run(async () =>
         {
             var info = await ControlCenterSystem.GetRadioAsync(kind);
-            Dispatcher.BeginInvoke(() =>
+            _ = Dispatcher.BeginInvoke(() =>
             {
                 on = info.On; available = info.Available;
                 SetActive(tile, on);

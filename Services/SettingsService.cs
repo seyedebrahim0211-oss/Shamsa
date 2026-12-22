@@ -143,6 +143,9 @@ public sealed class AppSettings
     public int WatermarkTextSizePercent { get; set; } = 0;
     public string WatermarkTextColorHex { get; set; } = "#FFFFFF";
     public bool WatermarkShadow { get; set; } = true;
+    /// <summary>The media engines (FFmpeg, VLC) have been offered once after installation.</summary>
+    public bool EnginesOffered { get; set; }
+
     /// <summary>The in-app visual tour has been shown once (opened automatically on first run).</summary>
     public bool TourSeen { get; set; }
     public int SubtitleFontSize { get; set; } = 22;

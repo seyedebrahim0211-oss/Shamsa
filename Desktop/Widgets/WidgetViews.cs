@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
@@ -22,6 +22,7 @@ public static class WidgetViews
         ("tasks", "کارهای من", "✓"), ("water", "نوشیدن آب", "◉"),
         ("battery", "باتری", "ϟ"), ("music", "موسیقی", "♫"), ("gallery", "گالری عکس", "▣"),
         ("poem", "شعر روز", "\uE736"),
+        ("analog", "ساعت عقربه‌ای", "\uE823"), ("system", "وضعیت سیستم", "\uE9D9"), ("progress", "پیشرفت روز و سال", "\uE9D2"),
     };
 
     public static string TitleOf(string kind) => Kinds.FirstOrDefault(k => k.Kind == kind).Title ?? kind;
@@ -35,6 +36,9 @@ public static class WidgetViews
         "poster" => (330, 200),
         "clock" => (280, 150),
         "poem" => (340, 230),
+        "analog" => (220, 220),
+        "system" => (320, 170),
+        "progress" => (290, 190),
         _ => (260, 220),
     };
 
@@ -86,6 +90,9 @@ public static class WidgetViews
         "world" => new WorldClock(s.Widgets),
         "tasks" or "water" or "battery" or "music" or "gallery" => Shamsa.Views.QuickPanel.Mini(p.Kind),
         "poem" => new PoemOfDay.PoemWidget(s),
+        "analog" => WidgetGauges.Analog(s),
+        "system" => WidgetGauges.System(s),
+        "progress" => WidgetGauges.YearProgress(s),
         _ => Text("ویجت ناشناخته"),
     };
 
@@ -456,7 +463,7 @@ public static class WidgetViews
                         list.Children.Add(Text(label + "   " + D(TimeZoneInfo.ConvertTime(instant, z).ToString("HH:mm")), 15));
             }
             var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
-            timer.Tick += (_, _) => Tick(); GameMode.GameModeModule.BindTimer(this, timer, onResume: Tick);
+            timer.Tick += (_, _) => Tick(); GameMode.GameModeModule.BindTimer(this, timer, onResume: Tick); Tick();
         }
     }
 

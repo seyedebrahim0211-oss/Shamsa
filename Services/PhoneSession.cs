@@ -40,6 +40,17 @@ internal static class PhoneSession
         catch (NetworkInformationException) { return []; }
     }
 
+    /// <summary>Addresses on real adapters only; every address when the PC has nothing but virtual ones.</summary>
+    internal static IPAddress[] LanAddresses()
+    {
+        try
+        {
+            var real = Candidates().Where(c => !IsVirtual(c.Nic.Name, c.Nic.Description)).Select(c => c.Address.Address).Distinct().ToArray();
+            return real.Length > 0 ? real : Addresses();
+        }
+        catch (NetworkInformationException) { return []; }
+    }
+
     /// <summary>Address + mask of each real (non-virtual) LAN adapter, for the subnet scan.</summary>
     internal static (IPAddress Address, IPAddress Mask)[] Subnets()
     {

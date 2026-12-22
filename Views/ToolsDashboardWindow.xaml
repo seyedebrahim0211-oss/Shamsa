@@ -660,7 +660,7 @@
 
                         <Border x:Name="SecFfmpeg" Style="{StaticResource Card}">
                             <StackPanel>
-                                <TextBlock Text="موتور FFmpeg" Style="{StaticResource SectionTitle}"/>
+                                <TextBlock Text="موتورهای رسانه (FFmpeg و VLC)" Style="{StaticResource SectionTitle}"/>
                                 <TextBlock x:Name="FfmpegStatusText" TextWrapping="Wrap" Margin="0,0,0,2"/>
                                 <TextBlock x:Name="FfmpegPathText" Style="{StaticResource LtrCell}" Foreground="{DynamicResource MutedBrush}" FontSize="11" Margin="0,0,0,8"/>
                                 <StackPanel Orientation="Horizontal">
@@ -668,6 +668,8 @@
                                     <Button Content="بررسی مجدد" Click="RecheckFfmpeg_Click"/>
                                 </StackPanel>
                                 <TextBlock x:Name="FfmpegProgressText" Foreground="{DynamicResource AccentBrush}" Margin="0,8,0,0" TextWrapping="Wrap"/>
+                                <TextBlock x:Name="VlcStatusText" TextWrapping="Wrap" Margin="0,8,0,6"/>
+                                <Button x:Name="InstallVlcBtn" Content="⬇ نصب پخش‌کنندهٔ VLC (حدود ۹۰ مگابایت)" Click="InstallVlc_Click" HorizontalAlignment="Left"/>
                             </StackPanel>
                         </Border>
 
@@ -704,7 +706,7 @@
                                     <Button x:Name="SkipUpdateBtn" Content="فعلاً این نسخه را رد کن" Click="SkipUpdate_Click" Style="{StaticResource GhostButton}" Margin="0,0,8,5" Visibility="Collapsed"/>
                                     <Button x:Name="ReleasePageBtn" Content="صفحه انتشار" Click="ReleasePage_Click" Style="{StaticResource GhostButton}" Margin="0,0,8,5" Visibility="Collapsed"/>
                                 </WrapPanel>
-                                <TextBlock Text="نصب روی سیستم‌های دیگر: بسته ویندوز x64 شامل .NET Desktop Runtime و موتور پخش VLC است. برای تبدیل ویدیو/صدا می‌توانید FFmpeg را با دکمه بالا دریافت کنید؛ اینترنت فقط برای نصب ابزار اختیاری یا به‌روزرسانی نیاز است."
+                                <TextBlock Text="نصب روی سیستم‌های دیگر: بسته ویندوز x64 شامل .NET Desktop Runtime است. FFmpeg و VLC هنگام نیاز یک بار دانلود می‌شوند؛ برای رایانهٔ بدون اینترنت نسخهٔ پرتابل را بردارید که هر دو را همراه دارد."
                                            Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,8,0,0"/>
                             </StackPanel>
                         </Border>

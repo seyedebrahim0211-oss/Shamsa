@@ -1,4 +1,4 @@
-﻿#ifndef MyAppVersion
+#ifndef MyAppVersion
 #define MyAppVersion "3.15.0"
 #endif
 #define AppName "Negarkhaneh"
@@ -17,12 +17,7 @@ DefaultDirName={autopf}\Shamsa
 DefaultGroupName=نگارخانه
 UninstallDisplayIcon={app}\Shamsa.exe
 OutputDir=..\dist
-#ifdef UpdatePackage
-; In-app update package: same app, without the FFmpeg folder already installed (much smaller download).
-OutputBaseFilename=Shamsa-Update-v{#MyAppVersion}-win-x64
-#else
 OutputBaseFilename=Shamsa-Setup-v{#MyAppVersion}-win-x64
-#endif
 SetupIconFile=..\Assets\Shamsa.ico
 Compression=lzma2
 SolidCompression=yes
@@ -51,11 +46,8 @@ Type: files; Name: "{autoprograms}\شمسا.lnk"
 Type: files; Name: "{autodesktop}\شمسا.lnk"
 
 [Files]
-#ifdef UpdatePackage
-Source: "..\publish\*"; DestDir: "{app}"; Excludes: "ffmpeg\*"; Flags: ignoreversion recursesubdirs createallsubdirs
-#else
-Source: "..\publish\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-#endif
+; FFmpeg and VLC are downloaded by the app when first needed; copies installed by older versions stay in place and in use.
+Source: "..\publish\*"; DestDir: "{app}"; Excludes: "\ffmpeg,\libvlc"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{autoprograms}\نگارخانه"; Filename: "{app}\Shamsa.exe"; WorkingDir: "{app}"

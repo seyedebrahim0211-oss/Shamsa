@@ -18,7 +18,9 @@ public sealed class WidgetsModule : IDesktopModule
 
     public void Apply(DesktopSettings settings)
     {
-        if (!settings.Enabled || !settings.Widgets.Enabled) { Stop(); return; }
+        // Widgets have their own switch: they work without the top bar, dock and the rest of the environment.
+        if (!settings.Widgets.Enabled) { Stop(); return; }
+        Watch(true);
         var wanted = settings.Widgets.Items.ToDictionary(i => i.Id);
         foreach (var id in _windows.Keys.Where(k => !wanted.ContainsKey(k)).ToList())
         {
@@ -63,8 +65,39 @@ public sealed class WidgetsModule : IDesktopModule
         DesktopSettingsStore.Save(s);
     }
 
+    private bool _watching;
+
+    /// <summary>Follows the wallpaper, also when it is changed in Windows itself, so the glass always matches.</summary>
+    private void Watch(bool on)
+    {
+        if (on == _watching) return;
+        _watching = on;
+        if (on)
+        {
+            Personalize.WallpaperService.WallpaperChanged += WallpaperChanged;
+            Microsoft.Win32.SystemEvents.UserPreferenceChanged += PreferenceChanged;
+        }
+        else
+        {
+            Personalize.WallpaperService.WallpaperChanged -= WallpaperChanged;
+            Microsoft.Win32.SystemEvents.UserPreferenceChanged -= PreferenceChanged;
+        }
+    }
+
+    private void PreferenceChanged(object sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
+    {
+        if (e.Category == Microsoft.Win32.UserPreferenceCategory.Desktop) WallpaperChanged();
+    }
+
+    private void WallpaperChanged() => Application.Current?.Dispatcher.BeginInvoke(() =>
+    {
+        try { if (WidgetGlass.Refresh()) foreach (var w in _windows.Values) w.RefreshGlass(); }
+        catch (Exception ex) { AppLog.Warn("Widget glass: " + ex.Message); }
+    });
+
     public void Stop()
     {
+        Watch(false);
         foreach (var w in _windows.Values) { try { w.Close(); } catch { } }
         _windows.Clear();
     }
@@ -75,7 +108,7 @@ public sealed class WidgetsModule : IDesktopModule
         var s = settings.Clone();
         s.Widgets.WeatherOnline = false;
         var canvas = new WrapPanel { Margin = new Thickness(16) };
-        foreach (var (kind, text) in new[] { ("calendar", (string?)null), ("prayer", null), ("clock", null), ("note", "خرید نان و شیر\nجلسه ساعت ۱۰\nتماس با علی"), ("weather", null) })
+        foreach (var (kind, text) in new[] { ("calendar", (string?)null), ("prayer", null), ("clock", null), ("note", "خرید نان و شیر\nجلسه ساعت ۱۰\nتماس با علی"), ("weather", null), ("analog", null), ("system", null), ("progress", null) })
         {
             var p = new WidgetPlacement { Kind = kind, Text = text, ColorHex = kind == "note" ? "#F6D379" : null };
             var (w, h) = WidgetViews.DefaultSize(kind);
@@ -120,6 +153,12 @@ internal sealed class WidgetWindow : DesktopLevelWindow
         Locked = s.Widgets.LockPositions;
         Render();
         ContextMenu = BuildMenu();
+        if (!preview) BoundsCommitted += _ => RefreshGlass();
+        if (!preview && SystemParameters.ClientAreaAnimation)
+        {
+            Opacity = 0;
+            Loaded += (_, _) => BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(260)));
+        }
         PreviewMouseLeftButtonDown += (_, e) =>
         {
             if (e.OriginalSource is DependencyObject d && IsInside<TextBox>(d)) return;
@@ -155,50 +194,24 @@ internal sealed class WidgetWindow : DesktopLevelWindow
         if (appearance || (p.Kind != "note" && dataChanged)) Render();
     }
 
-    private void Render() => Content = Frame(WidgetViews.Build(_p, _s, text => NoteChanged?.Invoke(text)), _p, _s);
+    private FrameworkElement? _content;
+
+    private void Render()
+    {
+        _content = WidgetViews.Build(_p, _s, text => NoteChanged?.Invoke(text));
+        Content = Frame(_content, _p, _s, new Rect(Left, Top, Width, Height));
+    }
 
     /// <summary>The glass frame around a widget's content (also used by previews).</summary>
-    public static Border Frame(FrameworkElement content, WidgetPlacement p, DesktopSettings s)
-    {
-        Brush bg = s.Widgets.Surface switch {
-            "flat" => new SolidColorBrush(Color.FromRgb(25,39,62)),
-            "dark" => new SolidColorBrush(Color.FromArgb(202,8,17,34)),
-            "liquid" => new LinearGradientBrush(new GradientStopCollection {
-                new(Color.FromArgb(206,66,117,148),0), new(Color.FromArgb(175,19,40,70),.37),
-                new(Color.FromArgb(191,18,26,54),.7), new(Color.FromArgb(184,40,99,113),1)
-            },55),
-            _ => DesktopTheme.GlassBrush(s)
-        };
-        Brush fg = DesktopTheme.TextBrush;
-        if (!string.IsNullOrEmpty(p.ColorHex))
-        {
-            var c = DesktopTheme.ParseColor(p.ColorHex, Colors.Transparent);
-            if (c != Colors.Transparent)
-            {
-                c.A = (byte)(p.Kind == "note" ? 235 : Math.Clamp(s.Theme.GlassOpacity * 2.55, 60, 255));
-                bg = new SolidColorBrush(c);
-                // dark text on light note paper
-                double lum = (0.299 * c.R + 0.587 * c.G + 0.114 * c.B) / 255;
-                if (lum > 0.6) fg = new SolidColorBrush(Color.FromRgb(0x1F, 0x29, 0x37));
-            }
-        }
-        var border = new Border
-        {
-            Background = bg, CornerRadius = new CornerRadius(Math.Max(8, s.Theme.CornerRadius)), Padding = new Thickness(14, 12, 14, 12),
-            BorderBrush = DesktopTheme.BorderBrush(s), BorderThickness = new Thickness(s.Theme.ShowBorders ? 1 : 0),
-            Child = content, Margin = new Thickness(2)
-        };
-        if (!ReferenceEquals(fg, DesktopTheme.TextBrush)) ApplyForeground(content, fg);
-        return border;
-    }
+    public static Border Frame(FrameworkElement content, WidgetPlacement p, DesktopSettings s, Rect? bounds = null) => WidgetGlass.Frame(content, p, s, bounds);
 
-    private static void ApplyForeground(DependencyObject root, Brush fg)
+    /// <summary>Redraws only the glass (after a move or a new wallpaper); text being typed and timers are kept.</summary>
+    internal void RefreshGlass()
     {
-        if (root is TextBlock tb) tb.Foreground = fg;
-        if (root is TextBox box) { box.Foreground = fg; box.CaretBrush = fg; }
-        foreach (var child in LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>()) ApplyForeground(child, fg);
+        if (!WidgetGlass.UsesWallpaper(_s.Widgets.Surface) || _content == null) return;
+        (_content.Parent as Panel)?.Children.Remove(_content);
+        Content = Frame(_content, _p, _s, new Rect(Left, Top, Width, Height));
     }
-
     private ContextMenu BuildMenu()
     {
         var menu = new ContextMenu { FlowDirection = FlowDirection.RightToLeft, FontFamily = DesktopTheme.Font };

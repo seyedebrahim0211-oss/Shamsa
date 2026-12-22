@@ -45,10 +45,11 @@ internal sealed class LivingWallpaper
     public LivingWallpaper()
     {
         _timer.Tick += (_, _) => Update();
+        WallpaperService.WallpaperChanged += () => { if (_timer.IsEnabled) Update(); };
         GameMode.GameModeModule.Changed += on => { if (_settings != null && _timer.IsEnabled) { if (on && GameMode.GameModeModule.Paused("wallpaper")) Remove(); else Update(); } };
     }
 
-    private static bool Wanted(DesktopSettings s) => s.Enabled && (s.AnimateWallpaper || s.WeatherWallpaper.Enabled);
+    private static bool Wanted(DesktopSettings s) => s.AnimateWallpaper || s.WeatherWallpaper.Enabled;
 
     public void Apply(DesktopSettings s)
     {
@@ -69,13 +70,9 @@ internal sealed class LivingWallpaper
         try
         {
             var s = _settings!;
-            var active = PersonalizeStore.Data.Applied;
-            string? path = active.WallpaperPath;
-            if (string.IsNullOrEmpty(path) && s.WeatherWallpaper.Enabled)
-            {
-                try { path = WallpaperService.CurrentWallpaper(); } catch { path = null; }
-            }
-            if (string.IsNullOrEmpty(path) || active.SolidColorHex != null || active.WallpaperStyle != "Fill" ||
+            // What Windows shows now, so a picture changed in Windows itself is never covered by an old one.
+            string path = WallpaperService.CurrentWallpaper();
+            if (string.IsNullOrEmpty(path) || WallpaperService.CurrentFit() != WallpaperFit.Fill ||
                 !SystemParameters.ClientAreaAnimation || SystemParameters.HighContrast || !File.Exists(path) ||
                 System.Windows.Forms.SystemInformation.PowerStatus.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Offline ||
                 GameMode.GameModeModule.Paused("wallpaper") ||
@@ -83,7 +80,7 @@ internal sealed class LivingWallpaper
             { Remove(); return; }
             RefreshWeather(s);
             var bounds = DesktopDisplay.Target(s).Bounds;
-            string shape = $"{s.AnimateWallpaper}|{s.WeatherWallpaper.Enabled}";
+            string shape = $"{s.AnimateWallpaper}|{s.WeatherWallpaper.Enabled}|{File.GetLastWriteTimeUtc(path).Ticks}";
             if (_surface != null && IsWindow(_surface.Handle) && _path == path && bounds == _bounds && shape == _shape)
             {
                 _weather?.SetWeather(CurrentKind(s), s.WeatherWallpaper.Intensity / 100.0);
@@ -114,7 +111,7 @@ internal sealed class LivingWallpaper
             var origin = bounds.Location;
             if (!ScreenToClient(parent, ref origin)) return;
             var src = new BitmapImage();
-            src.BeginInit(); src.CacheOption = BitmapCacheOption.OnLoad;
+            src.BeginInit(); src.CacheOption = BitmapCacheOption.OnLoad; src.CreateOptions = BitmapCreateOptions.IgnoreImageCache;
             src.DecodePixelWidth = Math.Min(4096, Math.Max(1280, bounds.Width)); src.UriSource = new Uri(path);
             src.EndInit(); src.Freeze();
             var zoom = new ScaleTransform(1.025, 1.025);

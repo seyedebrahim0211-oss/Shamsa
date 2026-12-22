@@ -56,6 +56,39 @@ internal static class StudioUi
 /// <summary>Desktop Studio page «ویجت‌ها».</summary>
 public static class WidgetsStudioPage
 {
+    internal static readonly (string Name, string[] Kinds)[] Sets =
+    {
+        ("روزانه: ساعت، تقویم، هوا، اذان", new[] { "poster", "calendar", "weather", "prayer" }),
+        ("کار: تقویم، کارها، یادداشت، سیستم", new[] { "calendar", "tasks", "note", "system" }),
+        ("خلوت: ساعت عقربه‌ای و پیشرفت سال", new[] { "analog", "progress" }),
+    };
+
+    // A place in the middle of the screen, so preview glass shows the real wallpaper.
+    private static Rect PreviewSpot(DesktopSettings s, double width, double height)
+    {
+        var m = DesktopDisplay.BoundsDip(s);
+        return m.IsEmpty ? new Rect(0, 0, width, height) : new Rect(m.X + (m.Width - width) / 2, m.Y + (m.Height - height) / 2, width, height);
+    }
+
+    private static FrameworkElement Preview(FrameworkElement frame, double width, double height)
+    {
+        frame.Width = width; frame.Height = height; frame.IsHitTestVisible = false;
+        return new Viewbox { Child = frame, Width = 168, Height = 118, Stretch = Stretch.Uniform };
+    }
+
+    private static Button Tile(FrameworkElement picture, string title, bool selected, Action click)
+    {
+        var body = new StackPanel();
+        body.Children.Add(picture);
+        body.Children.Add(new TextBlock { Text = title + (selected ? "  ✓" : ""), TextAlignment = TextAlignment.Center, Margin = new Thickness(0, 6, 0, 0),
+            FontWeight = selected ? FontWeights.Bold : FontWeights.Normal });
+        var b = new Button { Content = body, Margin = new Thickness(0, 0, 8, 8), Padding = new Thickness(8), BorderThickness = new Thickness(selected ? 2 : 1) };
+        if (selected) b.SetResourceReference(Control.BorderBrushProperty, "AccentBrush");
+        System.Windows.Automation.AutomationProperties.SetName(b, title);
+        b.Click += (_, _) => click();
+        return b;
+    }
+
     public static UIElement Build(DesktopSettings s, Action changed)
     {
         var w = s.Widgets;
@@ -83,37 +116,95 @@ public static class WidgetsStudioPage
         var general = new StackPanel();
         general.Children.Add(StudioUi.Title("ویجت‌های دسکتاپ"));
         general.Children.Add(StudioUi.Muted("ویجت‌ها پشت پنجره‌ها و روی تصویر زمینه می‌نشینند. با کشیدن جابه‌جا و با گوشه پایین اندازه‌شان را عوض کن؛ کلیک‌راست برای رنگ، قفل و حذف."));
-        general.Children.Add(StudioUi.Toggle("نمایش ویجت‌ها", w.Enabled, v => w.Enabled = v, changed));
+        var show = StudioUi.Toggle("نمایش ویجت‌ها", w.Enabled, v => w.Enabled = v, changed);
+        general.Children.Add(show);
         general.Children.Add(StudioUi.Toggle("قفل موقعیت همه ویجت‌ها", w.LockPositions, v => w.LockPositions = v, changed));
-        var surfaces = new ComboBox { ItemsSource = new[] { "هماهنگ با تم", "تخت", "شیشهٔ تیره", "شیشهٔ مایع" },
-            SelectedIndex = w.Surface switch { "flat"=>1, "dark"=>2, "liquid"=>3, _=>0 }, Margin = new Thickness(0,6,0,6) };
-        surfaces.SelectionChanged += (_,_) => { w.Surface = surfaces.SelectedIndex switch { 1=>"flat", 2=>"dark", 3=>"liquid", _=>"theme" }; changed(); };
-        general.Children.Add(StudioUi.Muted("ظاهر ویجت‌ها"));
-        general.Children.Add(surfaces);
         root.Children.Add(StudioUi.Card(general));
+
+        // ---- look
+        var look = new StackPanel();
+        look.Children.Add(StudioUi.Title("ظاهر"));
+        look.Children.Add(StudioUi.Muted("شیشهٔ مات و رنگی، پس‌زمینهٔ پشت ویجت را محو نشان می‌دهند و با عوض شدن عکس دسکتاپ خودشان هماهنگ می‌شوند."));
+        var surfaces = new WrapPanel();
+        void FillSurfaces()
+        {
+            surfaces.Children.Clear();
+            foreach (var (id, name) in WidgetGlass.Surfaces)
+            {
+                var sample = s.Clone();
+                sample.Widgets.Surface = id;
+                var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+                text.Children.Add(WidgetViews.Text("۱۰:۲۴", 22, FontWeights.Bold));
+                text.Children.Add(WidgetViews.Text(name, 11.5, brush: DesktopTheme.MutedBrush));
+                var tile = Preview(WidgetWindow.Frame(text, new WidgetPlacement { Kind = "clock" }, sample, PreviewSpot(s, 150, 84)), 150, 84);
+                surfaces.Children.Add(Tile(tile, name, w.Surface == id, () => { w.Surface = id; FillSurfaces(); FillGallery(); changed(); }));
+            }
+        }
+        look.Children.Add(surfaces);
+        root.Children.Add(StudioUi.Card(look));
+
+        void AddWidget(string k)
+        {
+            // Groups and bars only take room while the full environment is on.
+            var room = s.Clone();
+            if (!s.Enabled) room.Fences.Enabled = room.Dock.Enabled = room.TopBar.Enabled = false;
+            var (dw, dh) = WidgetViews.DefaultSize(k);
+            var bounds = DesktopPlacement.ForNew(room, DesktopDisplay.PlacementArea(room), new Size(dw, dh));
+            w.Items.Add(new WidgetPlacement
+            {
+                Kind = k, Width = bounds.Width, Height = bounds.Height, X = bounds.X, Y = bounds.Y,
+                ColorHex = k == "note" ? WidgetsModule.NoteColors[0] : null
+            });
+        }
+        void Added() { w.Enabled = true; show.IsChecked = true; RefillList(); changed(); }
+
+        // ---- ready-made sets
+        var sets = new StackPanel();
+        sets.Children.Add(StudioUi.Title("ست‌های آماده"));
+        sets.Children.Add(StudioUi.Muted("با یک کلیک چند ویجت هماهنگ اضافه می‌شود؛ ویجت‌های فعلی دست نمی‌خورند."));
+        var setRow = new WrapPanel();
+        foreach (var (setName, kinds) in Sets)
+            setRow.Children.Add(StudioUi.Button(setName, () =>
+            {
+                foreach (var k in kinds.Where(k => w.Items.All(i => i.Kind != k))) AddWidget(k);
+                Added();
+            }, "AccentButton"));
+        sets.Children.Add(setRow);
+        root.Children.Add(StudioUi.Card(sets));
 
         // ---- add
         var add = new StackPanel();
-        add.Children.Add(StudioUi.Title("افزودن ویجت"));
-        var buttons = new WrapPanel();
-        foreach (var (kind, title, _) in WidgetViews.Kinds)
+        add.Children.Add(StudioUi.Title("گالری ویجت‌ها"));
+        add.Children.Add(StudioUi.Muted("روی هر کدام بزنید تا به دسکتاپ اضافه شود."));
+        var gallery = new WrapPanel();
+        void FillGallery()
         {
-            string k = kind;
-            buttons.Children.Add(StudioUi.Button("＋ " + title, () =>
+            gallery.Children.Clear();
+            foreach (var (kind, title, glyph) in WidgetViews.Kinds)
             {
-                var (dw, dh) = WidgetViews.DefaultSize(k);
-                var bounds = DesktopPlacement.ForNew(s, DesktopDisplay.PlacementArea(s), new Size(dw, dh));
-                w.Items.Add(new WidgetPlacement
+                string k = kind;
+                var placement = new WidgetPlacement { Kind = k, ColorHex = k == "note" ? WidgetsModule.NoteColors[0] : null, Text = "خرید نان و شیر\nجلسه ساعت ۱۰" };
+                var (pw, ph) = WidgetViews.DefaultSize(k);
+                FrameworkElement body;
+                try
                 {
-                    Kind = k, Width = bounds.Width, Height = bounds.Height, X = bounds.X, Y = bounds.Y,
-                    ColorHex = k == "note" ? WidgetsModule.NoteColors[0] : null
-                });
-                w.Enabled = true;
-                RefillList();
-                changed();
-            }, k == "calendar" ? "AccentButton" : null));
+                    // These reach for personal data or the network, so the gallery shows only their icon.
+                    if (k is "weather" or "gallery" or "music" or "poem" or "tasks" or "water" or "battery")
+                    {
+                        var icon = glyph.Length == 1 && glyph[0] >= 0xE000 ? WidgetViews.Glyph(glyph, 70, DesktopTheme.AccentBrush(s)) : WidgetViews.Text(glyph, 70, brush: DesktopTheme.AccentBrush(s));
+                        icon.HorizontalAlignment = HorizontalAlignment.Center; icon.VerticalAlignment = VerticalAlignment.Center;
+                        body = icon;
+                    }
+                    else body = WidgetViews.Build(placement, s);
+                }
+                catch (Exception ex) { Shamsa.Services.AppLog.Warn($"Widget preview {k}: {ex.Message}"); body = WidgetViews.Text(title, 24); }
+                var card = Preview(WidgetWindow.Frame(body, placement, s, PreviewSpot(s, pw, ph)), pw, ph);
+                gallery.Children.Add(Tile(card, title, false, () => { AddWidget(k); Added(); }));
+            }
         }
-        add.Children.Add(buttons);
+        FillSurfaces();
+        FillGallery();
+        add.Children.Add(gallery);
         add.Children.Add(StudioUi.Title("ویجت‌های فعلی"));
         add.Children.Add(list);
         RefillList();
