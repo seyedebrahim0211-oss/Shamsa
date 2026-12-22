@@ -41,6 +41,7 @@ public sealed class WidgetsModule : IDesktopModule
                 w.NoteChanged += text => Mutate(s => Find(s, p.Id)?.Let(x => x.Text = text));
                 w.RemoveRequested += () => Mutate(s => s.Widgets.Items.RemoveAll(x => x.Id == p.Id));
                 w.ColorRequested += hex => Mutate(s => Find(s, p.Id)?.Let(x => x.ColorHex = hex));
+                w.SurfaceRequested += id => Mutate(s => Find(s, p.Id)?.Let(x => { x.Surface = id; if (id != null && x.Kind != "note") x.ColorHex = null; }));
                 w.LockToggled += () => Mutate(s => s.Widgets.LockPositions = !s.Widgets.LockPositions);
                 _windows[p.Id] = w;
                 w.Show();
@@ -141,6 +142,7 @@ internal sealed class WidgetWindow : DesktopLevelWindow
     public event Action<string>? NoteChanged;
     public event Action? RemoveRequested;
     public event Action<string>? ColorRequested;
+    public event Action<string?>? SurfaceRequested;
     public event Action? LockToggled;
 
     public WidgetWindow(WidgetPlacement p, DesktopSettings s, bool preview)
@@ -154,11 +156,7 @@ internal sealed class WidgetWindow : DesktopLevelWindow
         Render();
         ContextMenu = BuildMenu();
         if (!preview) BoundsCommitted += _ => RefreshGlass();
-        if (!preview && SystemParameters.ClientAreaAnimation)
-        {
-            Opacity = 0;
-            Loaded += (_, _) => BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(260)));
-        }
+        if (!preview) WidgetGlass.Open(this, s.Widgets.Opening);
         PreviewMouseLeftButtonDown += (_, e) =>
         {
             if (e.OriginalSource is DependencyObject d && IsInside<TextBox>(d)) return;
@@ -176,7 +174,7 @@ internal sealed class WidgetWindow : DesktopLevelWindow
 
     public void UpdateFrom(WidgetPlacement p, DesktopSettings s)
     {
-        bool appearance = s.Widgets.Surface != _s.Widgets.Surface || p.Kind != _p.Kind || p.ColorHex != _p.ColorHex ||
+        bool appearance = s.Widgets.Surface != _s.Widgets.Surface || s.Widgets.Shape != _s.Widgets.Shape || s.Widgets.Effect != _s.Widgets.Effect || p.Surface != _p.Surface || p.Kind != _p.Kind || p.ColorHex != _p.ColorHex ||
             s.Theme.GlassOpacity != _s.Theme.GlassOpacity || s.Theme.CornerRadius != _s.Theme.CornerRadius ||
             s.Theme.ShowBorders != _s.Theme.ShowBorders || s.Theme.AccentHex != _s.Theme.AccentHex ||
             s.Theme.GlassTintHex != _s.Theme.GlassTintHex;
@@ -190,7 +188,7 @@ internal sealed class WidgetWindow : DesktopLevelWindow
         if (w.LockPositions != old.LockPositions) { Locked = w.LockPositions; }
         _p = p; _s = s;
         if (!_preview) ApplyBounds(DesktopPlacement.Bounds(p));
-        if (w.LockPositions != old.LockPositions) ContextMenu = BuildMenu();
+        if (w.LockPositions != old.LockPositions || appearance) ContextMenu = BuildMenu();
         if (appearance || (p.Kind != "note" && dataChanged)) Render();
     }
 
@@ -208,7 +206,7 @@ internal sealed class WidgetWindow : DesktopLevelWindow
     /// <summary>Redraws only the glass (after a move or a new wallpaper); text being typed and timers are kept.</summary>
     internal void RefreshGlass()
     {
-        if (!WidgetGlass.UsesWallpaper(_s.Widgets.Surface) || _content == null) return;
+        if (!WidgetGlass.UsesWallpaper(WidgetGlass.SurfaceOf(_p, _s)) || _content == null) return;
         (_content.Parent as Panel)?.Children.Remove(_content);
         Content = Frame(_content, _p, _s, new Rect(Left, Top, Width, Height));
     }
@@ -226,6 +224,17 @@ internal sealed class WidgetWindow : DesktopLevelWindow
             color.Items.Add(mi);
         }
         menu.Items.Add(color);
+        var surface = new MenuItem { Header = "مدل این ویجت" };
+        void AddSurface(string? id, string name)
+        {
+            var mi = Item(name, () => SurfaceRequested?.Invoke(id));
+            mi.IsChecked = _p.Surface == id;
+            surface.Items.Add(mi);
+        }
+        AddSurface(null, "مثل بقیهٔ ویجت‌ها");
+        surface.Items.Add(new Separator());
+        foreach (var (id, name) in WidgetGlass.Surfaces) AddSurface(id, name);
+        menu.Items.Add(surface);
         var lockItem = Item(_s.Widgets.LockPositions ? "باز کردن قفل موقعیت" : "قفل موقعیت", () => LockToggled?.Invoke());
         menu.Items.Add(lockItem);
         menu.Items.Add(Item("تنظیمات ویجت‌ها…", () => DesktopEvents.RequestStudio("widgets")));

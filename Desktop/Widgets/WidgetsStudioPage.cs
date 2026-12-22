@@ -126,6 +126,7 @@ public static class WidgetsStudioPage
         look.Children.Add(StudioUi.Title("ظاهر"));
         look.Children.Add(StudioUi.Muted("شیشهٔ مات و رنگی، پس‌زمینهٔ پشت ویجت را محو نشان می‌دهند و با عوض شدن عکس دسکتاپ خودشان هماهنگ می‌شوند."));
         var surfaces = new WrapPanel();
+        var gallery = new WrapPanel();
         void FillSurfaces()
         {
             surfaces.Children.Clear();
@@ -141,6 +142,19 @@ public static class WidgetsStudioPage
             }
         }
         look.Children.Add(surfaces);
+        look.Children.Add(StudioUi.Muted("برای یک ویجت تنها: روی خودش راست‌کلیک و «مدل این ویجت»."));
+        void Choice(string label, (string Id, string Name)[] options, Func<string> get, Action<string> set)
+        {
+            var box = new ComboBox { MinWidth = 200, HorizontalAlignment = HorizontalAlignment.Left };
+            foreach (var (id, name) in options) box.Items.Add(new ComboBoxItem { Content = name, Tag = id });
+            box.SelectedItem = box.Items.Cast<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == get()) ?? box.Items[0];
+            box.SelectionChanged += (_, _) => { if (box.SelectedItem is ComboBoxItem { Tag: string id }) { set(id); FillSurfaces(); FillGallery(); changed(); } };
+            System.Windows.Automation.AutomationProperties.SetName(box, label);
+            look.Children.Add(StudioUi.Labeled(label, box));
+        }
+        Choice("شکل گوشه‌ها", WidgetGlass.Shapes, () => w.Shape, v => w.Shape = v);
+        Choice("جلوه هنگام آمدن موس", WidgetGlass.Effects, () => w.Effect, v => w.Effect = v);
+        Choice("جلوهٔ ظاهر شدن", WidgetGlass.Openings, () => w.Opening, v => w.Opening = v);
         root.Children.Add(StudioUi.Card(look));
 
         void AddWidget(string k)
@@ -176,7 +190,6 @@ public static class WidgetsStudioPage
         var add = new StackPanel();
         add.Children.Add(StudioUi.Title("گالری ویجت‌ها"));
         add.Children.Add(StudioUi.Muted("روی هر کدام بزنید تا به دسکتاپ اضافه شود."));
-        var gallery = new WrapPanel();
         void FillGallery()
         {
             gallery.Children.Clear();

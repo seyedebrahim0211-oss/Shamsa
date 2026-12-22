@@ -25,7 +25,16 @@ public readonly record struct CompressionEstimate(
     int OutHeight,
     long OrigBytes,
     long EstimatedBytes,
-    string OutputExtension);
+    string OutputExtension,
+    bool Measured = false,
+    bool Exact = false)
+{
+    /// <summary>Compressing would not make it smaller; the converter then keeps the original.</summary>
+    public bool AlreadySmall => Measured && EstimatedBytes >= OrigBytes;
+}
+
+/// <summary>How one video is encoded. VideoKbps 0 = constant quality; MaxSide 0 = the size chosen in the settings.</summary>
+public readonly record struct VideoPlan(long VideoKbps, int AudioKbps, int MaxSide);
 
 /// <summary>Range to keep (or remove) from a video or audio file.</summary>
 public sealed record TrimRequest(double Start, double End, bool Precise, bool RemoveSelection = false, bool FadeAudio = false);
@@ -385,8 +394,41 @@ public sealed class ConverterService
         h *= factor;
     }
 
-    /// <summary>تخمین هوشمند حجم و ابعاد خروجی قبل از شروع کم‌حجم‌سازی (برای عکس، ویدیو و صدا).</summary>
-    public static CompressionEstimate EstimateCompressedOutput(string path, MediaMeta meta, CompressionSettings opts)
+    /// <summary>
+    /// Bitrates for a size limit. A video that is already below the limit is compressed by quality (aiming at the
+    /// limit would blow it up), and when the limit leaves too few bits per pixel the picture is made smaller, because
+    /// a sharp small picture looks better than a large one full of blocks.
+    /// </summary>
+    public static VideoPlan PlanVideo(CompressionSettings opts, MediaMeta meta, MediaStreams? streams)
+    {
+        int audio = opts.EffectiveAudioKbps;
+        double duration = meta.DurationSeconds > 0 ? meta.DurationSeconds : streams?.DurationSeconds ?? 0;
+        long limit = opts.TargetVideoSizeMb * 1024L * 1024L;
+        if (limit <= 0 || duration <= 1.0 || (meta.SizeBytes > 0 && meta.SizeBytes <= limit)) return new VideoPlan(0, audio, 0);
+
+        double total = limit * 8.0 * 0.93 * Math.Clamp(opts.BitrateScale, 0.2, 1) / duration / 1000.0;
+        if (streams is { HasVideo: true, HasAudio: false }) audio = 0;
+        else if (total < 100) audio = Math.Min(audio, 24);
+        else if (total < 320) audio = Math.Min(audio, total < 180 ? 32 : 64);
+        long video = (long)Math.Clamp(total - audio, 30, 12000);
+
+        int maxSide = 0;
+        var (w, h) = ComputeTargetDimensions(meta.Width, meta.Height, FileKind.Video, opts);
+        if (w > 0 && h > 0)
+        {
+            double bitsPerPixel = opts.VideoCodec == 1 ? 0.018 : 0.028;
+            foreach (int side in new[] { int.MaxValue, 1920, 1600, 1280, 1024, 854, 640, 480, 360 })
+            {
+                double f = Math.Min(1, side / (double)Math.Max(w, h));
+                if (f < 1) maxSide = side;
+                if (video * 1000.0 / (w * f * h * f * 30) >= bitsPerPixel) break;
+            }
+        }
+        return new VideoPlan(video, audio, maxSide);
+    }
+
+    /// <summary>تخمین فوری حجم و ابعاد خروجی؛ مقدار دقیق را <see cref="CompressionEstimator"/> اندازه می‌گیرد.</summary>
+    public static CompressionEstimate EstimateCompressedOutput(string path, MediaMeta meta, CompressionSettings opts, MediaStreams? streams = null)
     {
         var kind = FileKinds.Of(path);
         var (ext, _) = GetOutputSpec(path, "compress", opts);
@@ -429,14 +471,22 @@ public sealed class ConverterService
         else if (kind == FileKind.Video)
         {
             int crf = opts.EffectiveVideoCrf;
-            int audioKbps = opts.EffectiveAudioKbps;
+            var plan = PlanVideo(opts, meta with { SizeBytes = origBytes }, streams);
+            int audioKbps = streams is { HasVideo: true, HasAudio: false } ? 0 : plan.AudioKbps;
             double codecFactor = opts.VideoCodec == 1 ? 0.6 : 1.0;
 
-            if (opts.TargetVideoSizeMb > 0)
+            if (plan.VideoKbps > 0)
             {
-                long targetCap = (long)(opts.TargetVideoSizeMb * 1024.0 * 1024.0 * 0.96);
-                estBytes = origBytes > 0 ? Math.Min(origBytes, targetCap) : targetCap;
+                estBytes = (long)((plan.VideoKbps + audioKbps) * 1000.0 / 8.0 * meta.DurationSeconds);
+                if (plan.MaxSide > 0)
+                {
+                    double w = outW, h = outH;
+                    ScaleToMaxLongSide(ref w, ref h, plan.MaxSide);
+                    (outW, outH) = ((int)(w / 2) * 2, (int)(h / 2) * 2);
+                }
             }
+            else if (opts.TargetVideoSizeMb > 0 && meta.DurationSeconds <= 1.0)
+                estBytes = Math.Min(origBytes, opts.TargetVideoSizeMb * 1024L * 1024L);
             else if (meta.DurationSeconds > 0.5 && outW > 0 && outH > 0)
             {
                 // برآورد بیت‌ریت libx264 بر اساس رزولوشن و CRF
@@ -472,6 +522,8 @@ public sealed class ConverterService
             estBytes = (long)(origBytes * ratio);
         }
 
+        // The converter never keeps a result that is larger than the original.
+        if (origBytes > 0) estBytes = Math.Min(estBytes, origBytes);
         return new CompressionEstimate(meta.Width, meta.Height, outW, outH, origBytes, estBytes, ext);
     }
 
@@ -491,6 +543,8 @@ public sealed class ConverterService
                 if (kind == FileKind.Audio) return (opts.AudioFormatMode switch { 1 => ".m4a", 2 => ".opus", _ => ".mp3" }, "_small");
                 if (kind == FileKind.Image)
                 {
+                    // JPG has no animation: a moving GIF would be reduced to its first picture.
+                    if (inExt == ".gif") return (".webp", "_small");
                     string imgExt = opts.ImageFormatMode switch
                     {
                         1 => ".webp",
@@ -992,24 +1046,16 @@ public sealed class ConverterService
     {
         if (kind == FileKind.Video)
         {
-            string scaleExpr = JoinFilters(AspectCropFilter(opts.AspectMode), BuildScaleFilter(opts.ResolutionMode, isVideo: true));
-            int audioKbps = opts.EffectiveAudioKbps;
+            var plan = PlanVideo(opts, meta, streams);
+            string scaleExpr = JoinFilters(AspectCropFilter(opts.AspectMode), plan.MaxSide > 0 ? LongSideFilter(plan.MaxSide, isVideo: true) : BuildScaleFilter(opts.ResolutionMode, isVideo: true));
+            int audioKbps = Math.Max(24, plan.AudioKbps);
             bool hevc = opts.VideoCodec == 1;
-            double duration = meta.DurationSeconds > 0 ? meta.DurationSeconds : streams?.DurationSeconds ?? 0;
             string? hw = opts.HardwareEncoder;
             if (hw != null && hw.StartsWith("hevc", StringComparison.Ordinal) != hevc) hw = null; // wrong codec family: use the CPU
 
             args.AddRange(new[] { "-map", "0:v:0", "-map", "0:a?" });
 
-            long videoKbps = 0;
-            if (opts.TargetVideoSizeMb > 0 && duration > 1.0)
-            {
-                long targetBits = (long)(opts.TargetVideoSizeMb * 1024.0 * 1024.0 * 8.0 * 0.93);
-                long totalKbps = (long)(targetBits / duration / 1000.0);
-                int adjAudio = totalKbps < 320 ? 64 : audioKbps;
-                videoKbps = Math.Clamp(totalKbps - adjAudio, 80, 12000);
-                audioKbps = adjAudio;
-            }
+            long videoKbps = plan.VideoKbps;
             int crf = hevc ? Math.Clamp(opts.EffectiveVideoCrf + 4, 20, 40) : opts.EffectiveVideoCrf;
 
             if (hw != null)
@@ -1058,7 +1104,11 @@ public sealed class ConverterService
         if (!string.IsNullOrEmpty(imgScale))
             args.AddRange(new[] { "-vf", imgScale });
 
-        if (outExt == ".webp")
+        if (inExt == ".gif" && outExt == ".webp")
+        {
+            args.AddRange(new[] { "-c:v", "libwebp", "-quality", opts.QualityPercent.ToString(CultureInfo.InvariantCulture), "-loop", "0" }); // every frame
+        }
+        else if (outExt == ".webp")
         {
             args.AddRange(new[] { "-c:v", "libwebp", "-quality", opts.QualityPercent.ToString(CultureInfo.InvariantCulture), "-frames:v", "1", "-update", "1" });
         }
@@ -1086,7 +1136,12 @@ public sealed class ConverterService
         int maxSide = MaxSideFor(resolutionMode);
         if (maxSide == 0) maxSide = 1280;
 
-        // مقیاس‌دهی هوشمند روی ضلع بزرگ‌تر (هم برای عمودی و هم برای افقی، بدون بزرگ‌نمایی فایل‌های کوچک)
+        return LongSideFilter(maxSide, isVideo);
+    }
+
+    /// <summary>مقیاس‌دهی روی ضلع بزرگ‌تر (هم برای عمودی و هم برای افقی، بدون بزرگ‌نمایی فایل‌های کوچک)</summary>
+    private static string LongSideFilter(int maxSide, bool isVideo)
+    {
         return isVideo
             ? $"scale='if(gte(iw,ih),trunc(min({maxSide},iw)/2)*2,-2)':'if(gte(iw,ih),-2,trunc(min({maxSide},ih)/2)*2)'"
             : $"scale='if(gte(iw,ih),min({maxSide},iw),-1)':'if(gte(iw,ih),-1,min({maxSide},ih))'";
@@ -1447,7 +1502,7 @@ public sealed class ConverterService
         }
 
         MediaStreams? probed = null;
-        if (verb is "mp4" or "mov" or "mkv" or "webm" or "m4a" or "mp3" or "opus" or "flac" || (verb == "compress" && FileKinds.IsVideo(file) && meta.DurationSeconds <= 0))
+        if (verb is "mp4" or "mov" or "mkv" or "webm" or "m4a" or "mp3" or "opus" or "flac" || (verb == "compress" && FileKinds.IsVideo(file)))
             probed = await FfmpegProbe.ProbeAsync(ffmpegPath, file, ct);
 
         if (probed != null)
@@ -1463,7 +1518,19 @@ public sealed class ConverterService
 
         double expected = probed?.DurationSeconds ?? 0;
         if (verb == "speed" && meta.DurationSeconds > 0) expected = meta.DurationSeconds / SpeedOf(ParseAction(action).Preset);
-        return await RunFfmpegAsync(ffmpegPath, BuildArguments(action, file, output, opts, meta, probed), report, ct, expected);
+        var run = await RunFfmpegAsync(ffmpegPath, BuildArguments(action, file, output, opts, meta, probed), report, ct, expected);
+
+        // "At most 10 MB" is a promise: when the encoder overshot, run once more with exactly that much less.
+        long limit = opts.TargetVideoSizeMb * 1024L * 1024L;
+        if (run.Ok && verb == "compress" && FileKinds.IsVideo(file) && PlanVideo(opts, meta, probed).VideoKbps > 0
+            && File.Exists(output) && new FileInfo(output).Length is var size && size > limit)
+        {
+            AppLog.Info($"Result {size} is over the limit {limit}; encoding once more");
+            var tighter = opts.Clone();
+            tighter.BitrateScale = Math.Clamp(opts.BitrateScale * limit / size * 0.97, 0.2, 1);
+            run = await RunFfmpegAsync(ffmpegPath, BuildArguments(action, file, output, tighter, meta, probed), report, ct, expected);
+        }
+        return run;
     }
 
     private static async Task<ConversionResult> RunJoinAsync(List<string> files, string ffmpeg, CompressionSettings opts,

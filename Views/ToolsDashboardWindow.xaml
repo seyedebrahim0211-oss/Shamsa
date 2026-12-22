@@ -605,7 +605,9 @@
                     <DockPanel Grid.Row="3">
                         <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
                             <Button x:Name="StartConvertBtn" Content="▶ شروع پردازش" Click="StartConvert_Click" Style="{StaticResource AccentButton}" Padding="18,8" Margin="0,0,6,0"/>
-                            <Button x:Name="CancelConvertBtn" Content="لغو" Click="CancelConvert_Click" IsEnabled="False"/>
+                            <Button x:Name="CancelConvertBtn" Content="لغو" Click="CancelConvert_Click" IsEnabled="False" Margin="0,0,6,0"/>
+                            <Button x:Name="CompareQualityBtn" Content="◐ مقایسهٔ قبل و بعد" Click="CompareQuality_Click" Padding="14,8"
+                                    ToolTip="پیش از شروع ببین عکس یا ویدیو بعد از کم‌حجم شدن چه شکلی می‌شود"/>
                         </StackPanel>
                         <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
                             <ProgressBar x:Name="ConvertProgress" Maximum="1" Margin="0,0,0,4"/>

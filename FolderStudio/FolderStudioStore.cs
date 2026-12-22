@@ -63,6 +63,16 @@ public static class FolderStudioStore
         }
     }
 
+    /// <summary>Takes over the designs of a backup; which folders have an icon stays a matter of this PC.</summary>
+    internal static void Merge(string json)
+    {
+        var other = JsonSerializer.Deserialize<FolderStudioData>(json, Json);
+        if (other == null) return;
+        foreach (var d in other.Favorites ?? new()) if (d != null && !IsFavorite(d)) Data.Favorites.Add(d);
+        if (other.LastDesign != null) Data.LastDesign = other.LastDesign;
+        Save();
+    }
+
     public static bool IsFavorite(IconDesign d) => Data.Favorites.Any(f => f.Signature == d.Signature);
 
     public static void ToggleFavorite(IconDesign d)

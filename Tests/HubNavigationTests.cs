@@ -49,6 +49,7 @@ public class HubNavigationTests
                         root.UpdateLayout();
                     }
                     ExerciseDesktopControls(hub);
+                    QuickRingTests.DrawEveryStyle();
                     if (File.Exists(AppLog.LogFile))
                     {
                         var errors = File.ReadLines(AppLog.LogFile).Where(x =>
