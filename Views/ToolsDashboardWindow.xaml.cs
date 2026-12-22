@@ -1489,6 +1489,8 @@ public partial class ToolsDashboardWindow : Window
         FfmpegPathText.ToolTip = path;
         FfmpegStatusText.Foreground = (System.Windows.Media.Brush)FindResource(path != null ? "SuccessBrush" : "WarnBrush");
         InstallFfmpegBtn.Content = path != null ? "⬇ دانلود مجدد / به‌روزرسانی FFmpeg" : "⬇ دانلود و نصب خودکار FFmpeg";
+        VlcStatusText.Text = VlcManager.IsAvailable ? "✅ پخش زندهٔ ویدیو (VLC) آماده است" : "پخش‌کنندهٔ VLC نصب نیست؛ پیش‌نمایش ویدیو به‌صورت تصویر ثابت است.";
+        InstallVlcBtn.Visibility = VlcManager.IsAvailable ? Visibility.Collapsed : Visibility.Visible;
         if (GuideFfmpegStatusText != null)
         {
             GuideFfmpegStatusText.Text = path != null
@@ -1496,6 +1498,12 @@ public partial class ToolsDashboardWindow : Window
                 : "⚠️ برای تبدیل فرمت ویدیو و صدا نیاز به FFmpeg است. کافی است دکمه زیر را بزنید تا خودش یک‌بار و برای همیشه نصب شود.";
             GuideInstallFfmpegBtn.Visibility = path != null ? Visibility.Collapsed : Visibility.Visible;
         }
+    }
+
+    private void InstallVlc_Click(object sender, RoutedEventArgs e)
+    {
+        FfmpegSetupWindow.EnsureVlc();
+        UpdateFfmpegStatus();
     }
 
     private void RecheckFfmpeg_Click(object sender, RoutedEventArgs e)

@@ -65,7 +65,8 @@ public static class DesktopThemePresets
     };
 
     /// <summary>Applies a preset to the studio's working copy. System icons / app palette are applied immediately.</summary>
-    public static void Apply(DesktopSettings s, Preset p, bool gatherIcons, bool systemIcons, bool appPalette)
+    /// <param name="shell">False = only colours and widgets; the Windows taskbar, dock and top bar stay as they are.</param>
+    public static void Apply(DesktopSettings s, Preset p, bool gatherIcons, bool systemIcons, bool appPalette, bool shell = true)
     {
         s.Theme.AccentHex = p.Accent;
         s.Theme.GlassTintHex = p.Tint;
@@ -73,13 +74,7 @@ public static class DesktopThemePresets
         s.Theme.GlassOpacity = p.Opacity;
         s.Theme.ShowBorders = p.Id != "graphite";
         s.Dock.IconSize = p.DockIcon;
-        s.Dock.Enabled = true; s.Dock.Position = p.Id is "courtyards" or "avenue" ? "Left" : "Bottom";
-        // every theme: maximised windows fit between the top bar and the dock instead of sliding under them
-        s.Dock.ReserveSpace = true; s.TopBar.ReserveSpace = true; s.Dock.SmartHide = true; s.TopBar.SmartHide = true;
-        s.TopBar.Islands = p.Id is "forest" or "museum" or "courtyards" or "avenue" or "cotton";
-        s.TopBar.Enabled = true; s.TopBar.Position = "Top";
-        s.Launcher.Enabled = true;
-        s.HideWindowsTaskbar = true;
+        if (shell) ApplyShell(s, p);
         s.ThemePresetId = p.Id;
         s.AppIcons.WallpaperPresetId = null;
         s.AppIcons.WallpaperAccentHex = null;
@@ -87,7 +82,7 @@ public static class DesktopThemePresets
         // Icon groups wear the theme too.
         s.Fences.FollowTheme = true;
         s.Fences.IconStyle = p.FenceIconStyle;
-        if (gatherIcons)
+        if (shell && gatherIcons)
         {
             bool created = false;
             foreach (var sug in Fences.FencesModule.SuggestedFences())
@@ -97,6 +92,22 @@ public static class DesktopThemePresets
             if (created) DesktopPlacement.Arrange(s, DesktopDisplay.PlacementArea(s), arrangeGroups: true);
             s.Fences.HideDesktopIcons = true;
         }
+        ApplyRest(s, p, systemIcons, appPalette);
+    }
+
+    private static void ApplyShell(DesktopSettings s, Preset p)
+    {
+        s.Dock.Enabled = true; s.Dock.Position = p.Id is "courtyards" or "avenue" ? "Left" : "Bottom";
+        // every theme: maximised windows fit between the top bar and the dock instead of sliding under them
+        s.Dock.ReserveSpace = true; s.TopBar.ReserveSpace = true; s.Dock.SmartHide = true; s.TopBar.SmartHide = true;
+        s.TopBar.Islands = p.Id is "forest" or "museum" or "courtyards" or "avenue" or "cotton";
+        s.TopBar.Enabled = true; s.TopBar.Position = "Top";
+        s.Launcher.Enabled = true;
+        s.HideWindowsTaskbar = true;
+    }
+
+    private static void ApplyRest(DesktopSettings s, Preset p, bool systemIcons, bool appPalette)
+    {
         // Widgets use the glass brush, so they follow automatically; reset widget colours that would clash.
         foreach (var w in s.Widgets.Items.Where(w => w.Kind != "note")) w.ColorHex = null;
 
@@ -148,13 +159,7 @@ public static class DesktopThemePresets
         {
             try
             {
-                var image = new BitmapImage();
-                image.BeginInit();
-                image.CacheOption = BitmapCacheOption.OnLoad;
-                image.DecodePixelWidth = 384;
-                image.UriSource = new Uri(path);
-                image.EndInit();
-                image.Freeze();
+                var image = Thumbnail(path);
                 canvas.Height = 94;
                 canvas.Background = new ImageBrush(image) { Stretch = Stretch.UniformToFill };
                 canvas.FlowDirection = FlowDirection.LeftToRight;
@@ -182,6 +187,25 @@ public static class DesktopThemePresets
         grid.Children.Add(dock);
         canvas.Child = grid;
         return canvas;
+    }
+
+    // Kept only while some page shows them, so opening a gallery again does not decode 25 large pictures each time.
+    private static readonly Dictionary<string, WeakReference<BitmapSource>> Thumbnails = new();
+
+    private static BitmapSource Thumbnail(string path)
+    {
+        string key = path + "|" + File.GetLastWriteTimeUtc(path).Ticks;
+        if (Thumbnails.TryGetValue(key, out var kept) && kept.TryGetTarget(out var cached)) return cached;
+        var image = new BitmapImage();
+        image.BeginInit();
+        image.CacheOption = BitmapCacheOption.OnLoad;
+        image.CreateOptions = BitmapCreateOptions.IgnoreImageCache;
+        image.DecodePixelWidth = 300;
+        image.UriSource = new Uri(path);
+        image.EndInit();
+        image.Freeze();
+        Thumbnails[key] = new WeakReference<BitmapSource>(image);
+        return image;
     }
 
     private static Color Lighten(Color c, double t) =>

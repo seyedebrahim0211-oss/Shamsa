@@ -1,14 +1,10 @@
-using System.IO.Compression;
-using System.Net.Http;
-
 namespace Shamsa.Services;
 
 public static class FfmpegManager
 {
     private static readonly string LocalDir = Path.Combine(AppPaths.DataDir, "ffmpeg");
-    private static readonly string LocalExe = Path.Combine(LocalDir, "ffmpeg.exe");
 
-    /// <summary>Copy shipped inside the installer (publish\ffmpeg). Updated together with the app.</summary>
+    /// <summary>Copy in the app folder: the portable package and installs from before 3.17.</summary>
     public static string BundledDir => Path.Combine(AppContext.BaseDirectory, "ffmpeg");
 
     /// <summary>Version of the bundled FFmpeg (ffmpeg\VERSION.txt written by the release build), or null.</summary>
@@ -27,15 +23,10 @@ public static class FfmpegManager
         }
     }
 
-    /// <summary>
-    /// Download sources tried in order: the GitHub mirror is reachable in more networks than gyan.dev.
-    /// Both serve the same "essentials" static build (ffmpeg.exe + ffprobe.exe).
-    /// </summary>
-    private static readonly string[] DownloadUrls =
-    {
-        "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip",
-        "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"
-    };
+    /// <summary>The build the releases are tested with (also in release.yml), verified by SHA-256 before it is used.</summary>
+    public static readonly EnginePackage Package = new("FFmpeg", "ffmpeg-9.1-full_build-shared.zip",
+        "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-full_build-shared.zip",
+        "d010a19b78d5eae62dca8d4c7f195acd56dae8ed6fb85f72821edd9437da2898", 104_990_867, "bin/", "ffmpeg.exe");
 
     private static string? _cachedPath;
     private static DateTime _cachedAt = DateTime.MinValue;
@@ -134,89 +125,8 @@ public static class FfmpegManager
 
     public static async Task<(bool Success, string Message)> DownloadFfmpegAsync(IProgress<string>? progress = null, CancellationToken ct = default)
     {
-        string lastError = string.Empty;
-        for (int i = 0; i < DownloadUrls.Length; i++)
-        {
-            ct.ThrowIfCancellationRequested();
-            if (i > 0) progress?.Report("سرور اول در دسترس نبود؛ تلاش با سرور دوم...");
-            var (ok, msg) = await DownloadFromAsync(DownloadUrls[i], progress, ct);
-            if (ok || msg == CancelledMessage) return (ok, msg);
-            lastError = msg;
-        }
-        return (false, lastError);
-    }
-
-    private const string CancelledMessage = "دانلود FFmpeg لغو شد.";
-
-    private static async Task<(bool Success, string Message)> DownloadFromAsync(string url, IProgress<string>? progress, CancellationToken ct)
-    {
-        string zipPath = Path.Combine(LocalDir, $"ffmpeg_{Guid.NewGuid():N}.zip");
-        try
-        {
-            Directory.CreateDirectory(LocalDir);
-            progress?.Report("در حال اتصال به سرور FFmpeg...");
-
-            using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(15) };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("Negarkhaneh/3");
-            using var response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
-            response.EnsureSuccessStatusCode();
-
-            long? total = response.Content.Headers.ContentLength;
-            await using (var fs = new FileStream(zipPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true))
-            await using (var stream = await response.Content.ReadAsStreamAsync(ct))
-            {
-                var buffer = new byte[81920];
-                long readTotal = 0;
-                int lastPercent = -1;
-                int read;
-                while ((read = await stream.ReadAsync(buffer, ct)) > 0)
-                {
-                    await fs.WriteAsync(buffer.AsMemory(0, read), ct);
-                    readTotal += read;
-                    if (total is > 0)
-                    {
-                        int percent = (int)(readTotal * 100 / total.Value);
-                        if (percent != lastPercent)
-                        {
-                            lastPercent = percent;
-                            progress?.Report($"در حال دانلود FFmpeg... {percent}٪ ({FileKinds.FormatSize(readTotal)} از {FileKinds.FormatSize(total.Value)})");
-                        }
-                    }
-                    else
-                    {
-                        progress?.Report($"در حال دانلود FFmpeg... {FileKinds.FormatSize(readTotal)}");
-                    }
-                }
-            }
-
-            progress?.Report("در حال استخراج ffmpeg.exe و ffprobe.exe...");
-            await Task.Run(() =>
-            {
-                using var archive = ZipFile.OpenRead(zipPath);
-                var ffmpeg = archive.Entries.FirstOrDefault(e => e.Name.Equals("ffmpeg.exe", StringComparison.OrdinalIgnoreCase))
-                    ?? throw new InvalidDataException("فایل ffmpeg.exe داخل آرشیو پیدا نشد.");
-                ffmpeg.ExtractToFile(LocalExe, overwrite: true);
-
-                var ffprobe = archive.Entries.FirstOrDefault(e => e.Name.Equals("ffprobe.exe", StringComparison.OrdinalIgnoreCase));
-                ffprobe?.ExtractToFile(Path.Combine(LocalDir, "ffprobe.exe"), overwrite: true);
-            }, ct);
-
-            GetFfmpegPath(refresh: true);
-            progress?.Report("FFmpeg با موفقیت نصب شد!");
-            return (true, "FFmpeg آماده استفاده است.");
-        }
-        catch (OperationCanceledException)
-        {
-            return (false, CancelledMessage);
-        }
-        catch (Exception ex)
-        {
-            AppLog.Error($"FFmpeg download failed ({url})", ex);
-            return (false, $"خطا در دانلود FFmpeg: {ex.Message}");
-        }
-        finally
-        {
-            try { if (File.Exists(zipPath)) File.Delete(zipPath); } catch { }
-        }
+        var result = await EngineDownload.InstallAsync(Package, LocalDir, progress, ct);
+        GetFfmpegPath(refresh: true);
+        return result;
     }
 }

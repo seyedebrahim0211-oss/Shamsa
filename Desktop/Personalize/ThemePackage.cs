@@ -29,6 +29,29 @@ public static class ThemePackage
 {
     public const string Extension = ".negar";
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, PropertyNameCaseInsensitive = true };
+    private const long MaxFile = 64L * 1024 * 1024, MaxTotal = 200L * 1024 * 1024;
+
+    /// <summary>
+    /// Copies how the desktop looks and nothing else. Used in both directions: a shared theme must not carry the owner's
+    /// notes, reminders, file paths, city or history, and a stranger's theme must not replace dock pins, saved layouts
+    /// or anything else that starts programs or opens addresses.
+    /// </summary>
+    public static void CopyLook(DesktopSettings from, DesktopSettings to)
+    {
+        var s = from.Clone();
+        var pins = to.Dock.Pinned;
+        to.Enabled = s.Enabled; to.HideWindowsTaskbar = s.HideWindowsTaskbar;
+        to.Theme = s.Theme; to.TopBar = s.TopBar;
+        to.Dock = s.Dock; to.Dock.Pinned = pins;
+        to.DockLivePreviews = s.DockLivePreviews;
+        to.UiFontFamily = s.UiFontFamily; to.MatchWindowBorders = s.MatchWindowBorders; to.AnimateWallpaper = s.AnimateWallpaper;
+        to.Widgets.Surface = s.Widgets.Surface;
+        to.Fences.IconStyle = s.Fences.IconStyle; to.Fences.BareIcons = s.Fences.BareIcons; to.Fences.FollowTheme = s.Fences.FollowTheme;
+        to.ThemePresetId = null;
+    }
+
+    private static DesktopSettings ReadDesktop(string file) =>
+        JsonSerializer.Deserialize<DesktopSettings>(File.ReadAllText(file), DesktopSettingsStore.Json) ?? throw new InvalidDataException("desktop.json نامعتبر است.");
 
     public static string ThemesDir => Path.Combine(AppPaths.DataDir, "themes");
 
@@ -54,7 +77,7 @@ public static class ThemePackage
             using (var fs = File.Create(tmp))
             using (var zip = new ZipArchive(fs, ZipArchiveMode.Create))
             {
-                string wp = a.WallpaperPath ?? WallpaperService.CurrentWallpaper();
+                string? wp = WallpaperService.ActiveImage();
                 if (a.SolidColorHex == null && !string.IsNullOrWhiteSpace(wp) && File.Exists(wp))
                 {
                     m.Wallpaper = "wallpaper" + Path.GetExtension(wp).ToLowerInvariant();
@@ -82,7 +105,13 @@ public static class ThemePackage
                     }
                 }
                 string dj = desktopJsonPath ?? DesktopSettingsStore.FilePath;
-                if (File.Exists(dj)) { zip.CreateEntryFromFile(dj, "desktop.json"); m.HasDesktopSettings = true; }
+                if (File.Exists(dj))
+                {
+                    var look = new DesktopSettings();
+                    CopyLook(ReadDesktop(dj), look);
+                    using (var dw = new StreamWriter(zip.CreateEntry("desktop.json").Open())) dw.Write(JsonSerializer.Serialize(look, DesktopSettingsStore.Json));
+                    m.HasDesktopSettings = true;
+                }
                 var e = zip.CreateEntry("theme.json");
                 using var w = new StreamWriter(e.Open());
                 w.Write(JsonSerializer.Serialize(m, Json));
@@ -98,32 +127,55 @@ public static class ThemePackage
         string root = themesRoot ?? ThemesDir;
         string folder = Path.Combine(root, Path.GetFileNameWithoutExtension(package) + "-" + DateTime.Now.ToString("yyyyMMddHHmmss"));
         Directory.CreateDirectory(folder);
+        try { return (Extract(package, folder), folder); }
+        catch { try { Directory.Delete(folder, true); } catch (IOException) { } throw; }
+    }
+
+    private static ThemeManifest Extract(string package, string folder)
+    {
         string full = Path.GetFullPath(folder) + Path.DirectorySeparatorChar;
+        long total = 0;
+        var buffer = new byte[81920];
         using (var zip = ZipFile.OpenRead(package))
         {
             if (zip.Entries.Count > 200) throw new InvalidDataException("بسته تم بیش از حد فایل دارد.");
             foreach (var e in zip.Entries)
             {
                 if (string.IsNullOrEmpty(e.Name)) continue;
-                if (e.Length > 64L * 1024 * 1024) throw new InvalidDataException("فایلی در بسته بیش از حد بزرگ است.");
                 string dest = Path.GetFullPath(Path.Combine(folder, e.FullName));
                 if (!dest.StartsWith(full, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("مسیر نامعتبر در بسته تم.");
                 Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-                e.ExtractToFile(dest, overwrite: true);
+                // Counts the real bytes: the size written in a zip header can lie.
+                using var source = e.Open();
+                using var target = File.Create(dest);
+                long size = 0;
+                for (int n; (n = source.Read(buffer)) > 0;)
+                {
+                    size += n; total += n;
+                    if (size > MaxFile || total > MaxTotal) throw new InvalidDataException("محتوای بستهٔ تم بیش از حد بزرگ است.");
+                    target.Write(buffer, 0, n);
+                }
             }
         }
         string mf = Path.Combine(folder, "theme.json");
         if (!File.Exists(mf)) throw new InvalidDataException("این فایل بسته تم نگارخانه نیست (theme.json ندارد).");
         var m = JsonSerializer.Deserialize<ThemeManifest>(File.ReadAllText(mf), Json) ?? throw new InvalidDataException("theme.json نامعتبر است.");
         m.Icons ??= new();
-        return (m, folder);
+        return m;
     }
 
     /// <summary>Applies an opened package. Each part is applied independently; returns the list of errors (empty = success).</summary>
     public static List<string> Apply(ThemeManifest m, string folder, bool includeDesktopSettings, Action<DesktopSettings>? applyDesktop = null)
     {
         var errors = new List<string>();
-        string? Entry(string? name) => name == null ? null : Path.GetFullPath(Path.Combine(folder, name));
+        string inside = Path.GetFullPath(folder) + Path.DirectorySeparatorChar;
+        // Names come from the package: nothing outside its own folder (another file, a network share) may be read.
+        string? Entry(string? name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return null;
+            string path = Path.GetFullPath(Path.Combine(folder, name));
+            return path.StartsWith(inside, StringComparison.OrdinalIgnoreCase) ? path : null;
+        }
         void Try(string what, Action act) { try { act(); } catch (Exception ex) { AppLog.Warn($"Theme import {what}: {ex.Message}"); errors.Add(what + ": " + ex.Message); } }
 
         if (Entry(m.Wallpaper) is { } wp && File.Exists(wp))
@@ -131,7 +183,7 @@ public static class ThemePackage
             // keep a stable copy outside the extraction folder
             Directory.CreateDirectory(PersonalizeStore.WallpapersDir);
             string dst = Path.Combine(PersonalizeStore.WallpapersDir, "theme-" + Path.GetFileName(folder) + Path.GetExtension(wp));
-            Try("تصویر زمینه", () => { File.Copy(wp, dst, true); WallpaperService.SetWallpaper(dst, Enum.TryParse<WallpaperFit>(m.WallpaperStyle, out var f) ? f : WallpaperFit.Fill); });
+            Try("تصویر زمینه", () => { File.Copy(wp, dst, true); WallpaperService.SetStaticWallpaper(dst, Enum.TryParse<WallpaperFit>(m.WallpaperStyle, out var f) ? f : WallpaperFit.Fill); });
         }
         else if (m.SolidColorHex != null)
             Try("رنگ زمینه", () => WallpaperService.SetSolidColor(DesktopTheme.ParseColor(m.SolidColorHex, Colors.Black)));
@@ -175,9 +227,11 @@ public static class ThemePackage
         if (includeDesktopSettings && m.HasDesktopSettings && Entry("desktop.json") is { } dj && File.Exists(dj))
             Try("تنظیمات دسکتاپ نگارخانه", () =>
             {
-                var s = JsonSerializer.Deserialize<DesktopSettings>(File.ReadAllText(dj), DesktopSettingsStore.Json)
-                        ?? throw new InvalidDataException("desktop.json نامعتبر است.");
-                if (applyDesktop != null) applyDesktop(s); else DesktopSettingsStore.Save(s);
+                var s = ReadDesktop(dj);
+                if (applyDesktop != null) { applyDesktop(s); return; }
+                var mine = DesktopSettingsStore.Current.Clone();
+                CopyLook(s, mine);
+                DesktopSettingsStore.Save(mine);
             });
         return errors;
     }

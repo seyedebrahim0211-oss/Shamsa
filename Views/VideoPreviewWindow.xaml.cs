@@ -64,10 +64,28 @@ public partial class VideoPreviewWindow : Window
     public VideoPreviewWindow()
     {
         InitializeComponent();
+        VlcVideoView.Loaded += (_, _) => AttachPlayer();
+        InitializeVlc();
+        VlcManager.Installed += OnVlcInstalled;
+        InitializeWindow();
+    }
 
+    private void OnVlcInstalled() => Dispatcher.BeginInvoke(() => { InitializeVlc(); if (VlcVideoView.IsLoaded) AttachPlayer(); });
+
+    private void AttachPlayer()
+    {
+        if (_mediaPlayer == null) return;
+        VlcVideoView.MediaPlayer = _mediaPlayer;
+        if (_hwnd != IntPtr.Zero) NativeMethods.DisableChildWindowsInput(_hwnd);
+    }
+
+    /// <summary>Without the engine videos are previewed as a still picture.</summary>
+    private void InitializeVlc()
+    {
+        if (_mediaPlayer != null || !VlcManager.IsAvailable) return;
         try
         {
-            Core.Initialize();
+            VlcManager.Initialize();
             _libVlc = new LibVLC(
                 "--no-audio",
                 "--input-repeat=65535",
@@ -84,18 +102,16 @@ public partial class VideoPreviewWindow : Window
                 "--no-metadata-network-access");
             _mediaPlayer = new MediaPlayer(_libVlc) { Mute = true, EnableHardwareDecoding = true };
             _mediaPlayer.TimeChanged += MediaPlayer_TimeChanged;
-            VlcVideoView.Loaded += (_, _) =>
-            {
-                VlcVideoView.MediaPlayer = _mediaPlayer;
-                if (_hwnd != IntPtr.Zero) NativeMethods.DisableChildWindowsInput(_hwnd);
-            };
         }
         catch (Exception ex)
         {
             AppLog.Error("LibVLC failed to initialize — video preview disabled, image preview still works", ex);
             _mediaPlayer = null;
         }
+    }
 
+    private void InitializeWindow()
+    {
         _folderSlideTimer.Tick += (_, _) =>
         {
             if (_folderSlides.Count < 2 || !IsVisible) return;
@@ -371,7 +387,7 @@ public partial class VideoPreviewWindow : Window
             }
             else if (target.Kind == FileKind.Video)
             {
-                if (_mediaPlayer == null || !_videoReady || _libVlc == null) return;
+                if (!_videoReady) return;
                 MediaTypeDot.Fill = VideoDotBrush;
                 StartVideoPreviewAsync(target, request);
             }
@@ -499,7 +515,8 @@ public partial class VideoPreviewWindow : Window
         var thumbTask = _thumbWorker.RunAsync(() => ShellThumbnailService.TryGetVideoThumbnail(videoPath, thumbSide));
 
         await Task.WhenAll(probeTask, thumbTask);
-        if (request != _requestId || _mediaPlayer == null || _libVlc == null) return;
+        bool live = _mediaPlayer != null && _libVlc != null;
+        if (request != _requestId || (!live && thumbTask.Result == null)) return;
 
         var meta = probeTask.Result;
         var poster = thumbTask.Result;
@@ -516,9 +533,9 @@ public partial class VideoPreviewWindow : Window
         _currentTarget = target;
         _currentMediaW = probedW;
         _currentMediaH = probedH;
-        _currentHasScrub = true;
+        _currentHasScrub = live;
 
-        ScrubBar.Visibility = Visibility.Visible;
+        ScrubBar.Visibility = live ? Visibility.Visible : Visibility.Collapsed;
         ScrubBar.Value = 0;
         _scrubTicks = 0;
         _isPausedOrStopping = false;
@@ -529,7 +546,7 @@ public partial class VideoPreviewWindow : Window
             VlcVideoView.Visibility = Visibility.Hidden;
             ImagePreview.Source = poster;
             ImagePreview.Visibility = Visibility.Visible;
-            _waitingForFirstFrame = true;
+            _waitingForFirstFrame = live;
         }
         else
         {
@@ -543,7 +560,7 @@ public partial class VideoPreviewWindow : Window
         {
             _videoAspectApplied = meta.Width > 0 && meta.Height > 0;
             _pendingShow = false;
-            var (tw, th) = ComputeWindowSizeForAspect(probedW, probedH, hasScrubBar: true);
+            var (tw, th) = ComputeWindowSizeForAspect(probedW, probedH, hasScrubBar: live);
             bool wasVisible = IsVisible;
             var pos = ApplyBoundsAtomic(target, tw, th);
 
@@ -566,6 +583,7 @@ public partial class VideoPreviewWindow : Window
             if (IsVisible) Hide();
             _scrubTimer.Interval = TimeSpan.FromMilliseconds(35);
         }
+        if (!live) return;
 
         _ = Task.Run(() =>
         {
@@ -1038,6 +1056,7 @@ public partial class VideoPreviewWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        VlcManager.Installed -= OnVlcInstalled;
         _scrubTimer.Stop();
         _folderSlideTimer.Stop();
         _folderSlides.Clear();

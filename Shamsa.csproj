@@ -3,7 +3,7 @@
     <OutputType>WinExe</OutputType>
     <StartupObject>Shamsa.Desktop.Widgets.DesktopEntry</StartupObject>
     <!-- Windows 10 SDK projection: Windows.Data.Pdf first-page previews (Windows 10 1809+). -->
-    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>    <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
@@ -11,11 +11,13 @@
     <AssemblyName>Shamsa</AssemblyName>
     <RootNamespace>Shamsa</RootNamespace>
     <ApplicationIcon>Assets\Shamsa.ico</ApplicationIcon>
-    <Version>3.16.0</Version>
+    <Version>3.17.0</Version>
     <Authors>Negarkhaneh Contributors</Authors>
     <Product>نگارخانه (Negarkhaneh)</Product>
     <Description>نگارخانه (Negarkhaneh) — شخصی‌سازی کامل ویندوز، محیط دسکتاپ، ضبط صفحه، استودیوی پوشه و پیش‌نمایش هوشمند فایل‌ها</Description>
     <InvariantGlobalization>false</InvariantGlobalization>
+    <!-- Only win-x64 is released; the 32-bit VLC copy was dead weight. -->
+    <VlcWindowsX86Enabled>false</VlcWindowsX86Enabled>
   </PropertyGroup>
 
   <ItemGroup>
@@ -41,6 +43,7 @@
     <Compile Remove="sdk\**" />
     <Compile Remove="tools\**" />
     <None Remove="tools\**" />
+    <None Remove="android\**" />
     <EmbeddedResource Remove="Tests\**" />
     <None Remove="Tests\**" />
     <Page Remove="Tests\**" />
@@ -59,18 +62,13 @@
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.5.240627000" ExcludeAssets="all" PrivateAssets="all" />
     <!-- PDF compression/merge. Pinned to 6.2.x: the last MIT release (6.5 moved to AGPL with a runtime licence check). -->
     <PackageReference Include="PDFsharp" Version="6.2.4" />
-    <!-- PDFsharp 6.2.4 pulls System.Security.Cryptography.Pkcs 8.0.1 (GHSA-846f-f764-76mx); lift it to the patched release. -->
-    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="8.0.2" />
     <!-- PrivateAssets: don't copy ~150 MB of native VLC into referencing (test) projects -->
     <PackageReference Include="VideoLAN.LibVLC.Windows" Version="3.0.21" PrivateAssets="all" />
     <!-- Screen recorder: WASAPI loopback (system sound) + microphone capture. MIT licence. -->
     <PackageReference Include="Vosk" Version="0.3.38" />
-    <!-- Pin patched transitive packages: CVE-2018-8292 / CVE-2019-0820. -->
-    <PackageReference Include="System.Net.Http" Version="4.3.4" />
-    <PackageReference Include="System.Text.RegularExpressions" Version="4.3.1" />
     <PackageReference Include="NAudio.WinMM" Version="2.2.1" />
     <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
     <!-- Offline voice commands through the installed Windows speech recogniser. MIT licence. -->
-    <PackageReference Include="System.Speech" Version="8.0.0" />
+    <PackageReference Include="System.Speech" Version="10.0.16" />
   </ItemGroup>
 </Project>

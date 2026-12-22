@@ -55,12 +55,14 @@ public sealed class DesktopStudioView : UserControl
     private bool _building;
     private bool _released;
     private bool _gatherIcons = true, _systemIcons = true, _appPalette = true;
+    private bool? _fullShell;
 
     /// <summary>Page ids, Segoe Fluent glyphs and titles (the hub builds its «دسکتاپ» group from this list).</summary>
     public static readonly (string Id, string Glyph, string Title, string Keywords)[] Pages =
     {
         ("home", "", "شروع سریع دسکتاپ", "desktop seelen preset wallpaper تم‌های کامل پس‌زمینه نظامی فرهنگی هنری معماری شهر کشور گیمینگ حالت آماده محیط دسکتاپ تسک‌بار taskbar"),
-        ("theme", "", "ظاهر و فونت", "theme font color accent glass رنگ فونت شیشه"),
+        ("background", "\uEB9F", "پس‌زمینه", "background wallpaper picture image slideshow bing lock screen color پس‌زمینه بک گراند تصویر زمینه عکس دسکتاپ والپیپر اسلاید صفحه قفل رنگ"),
+        ("theme", "", "تم و ظاهر", "theme font color accent glass تم کامل شهر کشور گیمینگ رنگ فونت شیشه"),
         ("topbar", "", "نوار بالا", "topbar bar clock date ساعت تاریخ شمسی نوار"),
         ("dock", "", "داک", "dock pin magnify پین داک بزرگ‌نمایی"),
         ("launcher", "", "جستجوی سریع", "launcher search spotlight جستجو لانچر"),
@@ -182,6 +184,8 @@ public sealed class DesktopStudioView : UserControl
             switch (id)
             {
                 case "home": BuildHome(); break;
+                case "background": External("پس‌زمینه", "تصویر، رنگ، اسلایدشو، پس‌زمینهٔ زنده و صفحهٔ قفل — همه قابل برگشت.",
+                    () => Personalize.PersonalizeStudioPage.Build(_s, Changed, "background")); break;
                 case "theme": BuildTheme(); break;
                 case "topbar": BuildTopBar(); break;
                 case "dock": BuildDock(); break;
@@ -237,8 +241,7 @@ public sealed class DesktopStudioView : UserControl
     /// </summary>
     private void BuildPersonalize()
     {
-        const string title = "شخصی‌سازی ویندوز";
-        const string subtitle = "آیکون‌های دسکتاپ، «این رایانه»، سطل بازیافت، تصویر زمینه، نشانگر موس و ظاهر ویندوز — همه قابل برگشت.";
+        const string subtitle = "آیکون‌های دسکتاپ، «این رایانه»، سطل بازیافت، نشانگر موس و میانبرها — همه قابل برگشت.";
         // The personalisation page draws its own hero heading, so the host hides its title row.
         External(null, subtitle, () => Personalize.PersonalizeStudioPage.Build(_s, Changed));
     }
@@ -276,8 +279,37 @@ public sealed class DesktopStudioView : UserControl
         master.Children.Add(shortcuts);
         _page.Children.Add(Wrap(master));
 
-        // ---- whole-desktop themes
-        var themes = Card("تم‌های کامل دسکتاپ", "نوار بالا، داک، جستجو، ویجت‌ها، گروه‌های آیکون، آیکون‌های سیستمی ویندوز و ظاهر خود نگارخانه با یک کلیک هم‌رنگ می‌شوند.");
+        var start = Card("از کجا شروع کنم؟", "این سه بخش بدون روشن کردن محیط کامل هم کار می‌کنند.");
+        var tiles = new UniformGrid { Columns = 3 };
+        tiles.SizeChanged += (_, e) => tiles.Columns = e.NewSize.Width < 560 ? 1 : 3;
+        foreach (var (id, glyph, name, text) in new[]
+        {
+            ("background", "\uEB9F", "پس‌زمینه", "عکس، رنگ، اسلایدشو و پس‌زمینهٔ زنده"),
+            ("theme", "\uE790", "تم و ظاهر", "تم‌های آماده، رنگ، شیشه و فونت"),
+            ("widgets", "\uECA5", "ویجت‌ها", "ساعت، تقویم، هوا، اذان و سیستم با ظاهر شیشه‌ای"),
+        })
+        {
+            var tile = new StackPanel { Margin = new Thickness(4) };
+            var icon = new TextBlock { Text = glyph, FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 24, HorizontalAlignment = HorizontalAlignment.Left };
+            icon.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+            tile.Children.Add(icon);
+            tile.Children.Add(new TextBlock { Text = name, FontSize = 15, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 6, 0, 0) });
+            tile.Children.Add(Muted(text));
+            var open = new Button { Content = tile, Margin = new Thickness(4), Padding = new Thickness(12, 10, 12, 10), HorizontalContentAlignment = HorizontalAlignment.Stretch };
+            System.Windows.Automation.AutomationProperties.SetName(open, name);
+            open.Click += (_, _) => Go(id);
+            tiles.Children.Add(open);
+        }
+        start.Children.Add(tiles);
+        _page.Children.Add(Wrap(start));
+
+        BuildHomeDetails();
+    }
+
+    /// <summary>Whole-desktop themes: one click matches every part.</summary>
+    private void BuildThemeGallery()
+    {
+        var themes = Card("تم‌های آماده", "با یک کلیک پس‌زمینه، ویجت‌ها، آیکون‌ها و ظاهر نگارخانه هم‌رنگ می‌شوند.");
         var opts = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
         CheckBox Opt(string text, bool value, Action<bool> set)
         {
@@ -286,6 +318,7 @@ public sealed class DesktopStudioView : UserControl
             cb.Unchecked += (_, _) => set(false);
             return cb;
         }
+        opts.Children.Add(Opt("نوار بالا و داک نگارخانه هم روشن شوند (به‌جای تسک‌بار ویندوز)", _fullShell ??= _s.Enabled, v => _fullShell = v));
         opts.Children.Add(Opt("همه آیکون‌ها، برنامه‌ها و فایل‌های دسکتاپ داخل گروه‌های هم‌رنگ تم", _gatherIcons, v => _gatherIcons = v));
         opts.Children.Add(Opt("آیکون‌های سیستمی ویندوز (این رایانه، سطل بازیافت…)", _systemIcons, v => _systemIcons = v));
         opts.Children.Add(Opt("ظاهر پنجرهٔ نگارخانه", _appPalette, v => _appPalette = v));
@@ -305,14 +338,14 @@ public sealed class DesktopStudioView : UserControl
             card.Children.Add(new TextBlock { Text = p.Name + (current ? "  ✓" : ""), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 6, 0, 0) });
             var d = Muted(p.Description); d.Margin = new Thickness(0);
             card.Children.Add(d);
-            var b = new Button { Content = card, Margin = new Thickness(4), Padding = new Thickness(8), HorizontalContentAlignment = HorizontalAlignment.Stretch, ToolTip = "اعمال تم «" + p.Name + "»" };
+            var b = new Button { Content = card, Margin = new Thickness(4), Padding = new Thickness(8), HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Top, ToolTip = "اعمال تم «" + p.Name + "»" };
             b.Click += (_, _) =>
             {
                 Mouse.OverrideCursor = Cursors.Wait;
                 try
                 {
-                    _s.Enabled = true;
-                    DesktopThemePresets.Apply(_s, p, _gatherIcons, _systemIcons, _appPalette);
+                    if (_fullShell == true) _s.Enabled = true;
+                    DesktopThemePresets.Apply(_s, p, _gatherIcons, _systemIcons, _appPalette, _fullShell == true);
                     if (_s.UsePresetWallpaper && p.DisplayWallpaper is { } path)
                     {
                         try { Personalize.WallpaperService.SetStaticWallpaper(path, Personalize.WallpaperFit.Fill); }
@@ -337,7 +370,10 @@ public sealed class DesktopStudioView : UserControl
         }
         themes.Children.Add(gallery);
         _page.Children.Add(Wrap(themes));
+    }
 
+    private void BuildHomeDetails()
+    {
         var presets = Card("چیدمان‌های آماده", "رفتار محیط دسکتاپ (بدون تغییر رنگ‌ها)؛ بعداً هر جزئیاتی را می‌توانی تغییر دهی.");
         var grid = new UniformGrid { Columns = 2 };
         grid.Children.Add(PresetButton("🖼 شیشه‌ای (Seelen)", "نوار بالای شیشه‌ای + داک + پنهان شدن تسک‌بار", s =>
@@ -392,10 +428,17 @@ public sealed class DesktopStudioView : UserControl
 
     private void BuildTheme()
     {
-        Header("ظاهر و فونت", "رنگ، شیشه و فونت همه بخش‌ها (نوار بالا، داک، جستجو) از اینجا می‌آید.");
-        var c = Card("رنگ تأکیدی");
+        Header("تم و ظاهر", "تم آماده انتخاب کن یا رنگ، شیشه و فونت همهٔ بخش‌ها را خودت بچین.");
+        BuildThemeGallery();
+        var more = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
+        more.Children.Add(SmallButton("تم‌های من (ساخت و اشتراک)", () => Go("mythemes")));
+        more.Children.Add(SmallButton("تم خودکار روز و شب", () => Go("autotheme")));
+        _page.Children.Add(more);
+        var c = Card("رنگ تأکیدی نگارخانه");
         c.Children.Add(Swatches(AccentSwatches, _s.Theme.AccentHex, hex => _s.Theme.AccentHex = hex));
         _page.Children.Add(Wrap(c));
+        try { _page.Children.Add(Personalize.PersonalizeStudioPage.Build(_s, Changed, "accent")); }
+        catch (Exception ex) { AppLog.Error("Studio page theme failed", ex); }
 
         var g = Card("شیشه");
         g.Children.Add(Swatches(TintSwatches, _s.Theme.GlassTintHex, hex => _s.Theme.GlassTintHex = hex));

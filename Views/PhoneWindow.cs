@@ -271,13 +271,15 @@ internal sealed class PhoneWindow : Window
         bottom.ColumnDefinitions.Add(new ColumnDefinition());
 
         var steps = new StackPanel();
-        steps.Children.Add(CardTitle("\uE8EA", "با اپ LocalSend"));
-        foreach (var (n, t) in new[] { ("۱", "LocalSend را روی گوشی باز کنید (رایگان، اندروید و آیفون)."), ("۲", "فایل‌ها را انتخاب کنید و «ارسال» را بزنید."), ("۳", "نام این رایانه را از «دستگاه‌های نزدیک» لمس کنید.") })
+        steps.Children.Add(CardTitle("\uE8EA", "با اپ نگارخانه یا LocalSend"));
+        foreach (var (n, t) in new[] { ("۱", "اپ نگارخانه (اندروید) یا LocalSend (اندروید و آیفون) را روی گوشی باز کنید."), ("۲", "فایل‌ها را انتخاب کنید و «ارسال» را بزنید."), ("۳", "نام این رایانه را از «دستگاه‌های نزدیک» لمس کنید.") })
             steps.Children.Add(Step(n, t));
         var get = Ghost("دریافت اپ LocalSend", (_, _) => ShellActions.OpenPath("https://localsend.org/fa/download"));
-        get.HorizontalAlignment = HorizontalAlignment.Left;
-        get.Margin = new Thickness(0, 10, 0, 0);
-        steps.Children.Add(get);
+        var app = Ghost("اپ نگارخانه برای اندروید", (_, _) => ShowAndroidApp());
+        var gets = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 10, 0, 0) };
+        gets.Children.Add(app);
+        gets.Children.Add(get);
+        steps.Children.Add(gets);
         var stepsCard = Card(steps);
         bottom.Children.Add(stepsCard);
 
@@ -418,7 +420,7 @@ internal sealed class PhoneWindow : Window
         a.HorizontalAlignment = HorizontalAlignment.Center;
         a.Margin = new Thickness(0, 6, 0, 2);
         s.Children.Add(a);
-        var b = ToolUi.Label("اپ LocalSend را روی گوشی باز کنید تا اینجا دیده شود. اگر پیدا نشد «جستجوی کامل شبکه» یا «ارسال با QR» را بزنید.", 12.5, ToolUi.Muted);
+        var b = ToolUi.Label("اپ نگارخانه یا LocalSend را روی گوشی باز کنید تا اینجا دیده شود. اگر پیدا نشد «جستجوی کامل شبکه» یا «ارسال با QR» را بزنید.", 12.5, ToolUi.Muted);
         b.TextAlignment = TextAlignment.Center;
         b.MaxWidth = 420;
         s.Children.Add(b);
@@ -580,8 +582,9 @@ internal sealed class PhoneWindow : Window
 
     async Task SendTo(Peer peer, string? pin = null)
     {
-        if (_node == null) return;
+        if (_node == null) { Toast("سرویس انتقال هنوز آماده نیست."); return; }
         if (_selection.Count == 0) { Toast("اول فایل یا متنی انتخاب کنید."); return; }
+        peer = _node.Latest(peer);
         var entries = _selection.ToList();
         var items = entries.Select((e, i) => new TransferItem { Id = "f" + i, Name = e.Name, Size = e.Size, Path = e.Path, Preview = e.Text }).ToList();
         var session = new TransferSession { Incoming = false, PeerAlias = peer.Alias, PeerModel = peer.Model, PeerType = peer.Type, PeerAddress = peer.Address, Items = items };
@@ -596,9 +599,12 @@ internal sealed class PhoneWindow : Window
             if (InputDialog.Ask("رمز ورود", $"«{peer.Alias}» برای دریافت رمز (PIN) می‌خواهد:") is { Length: > 0 } code) await SendTo(peer, code);
             return;
         }
-        catch (Exception ex) when (ex is HttpRequestException or IOException or System.Text.Json.JsonException or TaskCanceledException)
+        catch (Exception ex)
         {
-            if (session.State != TransferState.Cancelled) { session.State = TransferState.Failed; session.Message = "ارتباط با دستگاه برقرار نشد. گوشی و رایانه باید روی یک وای‌فای باشند."; }
+            // SendAsync reports network and file problems itself; anything else must not take the app down.
+            AppLog.Error("Send failed", ex);
+            session.Message = "ارسال انجام نشد؛ جزئیات در گزارش برنامه ثبت شد.";
+            session.State = TransferState.Failed;
         }
     }
 
@@ -669,7 +675,7 @@ internal sealed class PhoneWindow : Window
             if (!s.IsVisible) return;
             var ips = string.Join("، ", PhoneSession.Addresses().Take(3).Select(a => a.ToString()));
             info.Text = _node == null ? "سرویس انتقال فعال نیست." :
-                $"نشانی این رایانه: {(ips.Length > 0 ? ips : "—")}\nپورت LocalSend (HTTPS): {_node.Port}\nپورت صفحهٔ مرورگر: {_node.WebPort}\n" +
+                $"نشانی این رایانه: {(ips.Length > 0 ? ips : "—")}\nکد این رایانه برای اتصال گوشی: {FileKinds.Ltr(TransferProtocol.ShortCode(_node.Fingerprint))}\nپورت LocalSend (HTTPS): {_node.Port}\nپورت صفحهٔ مرورگر: {_node.WebPort}\n" +
                 $"کشف خودکار: {(_node.MulticastListening ? "فعال" : "در دسترس نیست؛ از «جستجوی کامل شبکه» استفاده کنید")}";
         };
         return new ScrollViewer { Content = s, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden };
@@ -915,6 +921,30 @@ internal sealed class PhoneWindow : Window
         Grid.SetColumn(right, 2);
         g.Children.Add(right);
         return g;
+    }
+
+    internal const string AndroidAppUrl = "https://github.com/seyedebrahim0211-oss/Shamsa/releases/latest/download/Negarkhaneh-Android.apk";
+
+    /// <summary>Download code for the Android companion, and the short code the user compares when the phone connects.</summary>
+    void ShowAndroidApp()
+    {
+        var s = new StackPanel();
+        s.Children.Add(CardTitle("\uE8EA", "اپ نگارخانه برای اندروید"));
+        s.Children.Add(ToolUi.Label("والپیپر، کم‌حجم کردن، تبدیل فرمت و پاک‌سازی حافظه روی خود گوشی؛ وصل به همین برنامه. کد را با دوربین گوشی اسکن و فایل را نصب کنید (اندروید ۱۰ به بالا).", 12.5, ToolUi.Muted));
+        var big = new Image { Width = 210, Height = 210, Source = Qr(AndroidAppUrl) };
+        s.Children.Add(new Border { Background = Brushes.White, CornerRadius = new CornerRadius(18), Padding = new Thickness(10), Margin = new Thickness(0, 16, 0, 12), HorizontalAlignment = HorizontalAlignment.Center, Child = big });
+        if (_node != null)
+        {
+            s.Children.Add(ToolUi.Label("هنگام «اتصال به رایانه» روی گوشی باید همین کد را ببینید:", 12.5, ToolUi.Muted));
+            var code = ToolUi.Label(FileKinds.Ltr(TransferProtocol.ShortCode(_node.Fingerprint)), 22, ToolUi.Text, FontWeights.Bold);
+            code.HorizontalAlignment = HorizontalAlignment.Center;
+            s.Children.Add(code);
+        }
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 14, 0, 0) };
+        buttons.Children.Add(ToolUi.Button("کپی لینک", false, (_, _) => { ShellActions.TrySetClipboardText(AndroidAppUrl); Toast("لینک کپی شد"); }));
+        buttons.Children.Add(ToolUi.Button("بستن", true, (_, _) => HideOverlay()));
+        s.Children.Add(buttons);
+        ShowOverlay(s, 430);
     }
 
     void ShowQr()

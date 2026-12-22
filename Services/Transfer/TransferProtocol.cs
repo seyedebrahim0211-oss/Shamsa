@@ -76,6 +76,10 @@ internal static class TransferProtocol
         PropertyNameCaseInsensitive = true,
     };
 
+    /// <summary>First eight digits of a certificate fingerprint, shown on both devices for comparison (Link.codeOf in the Android app).</summary>
+    public static string ShortCode(string fingerprint) =>
+        fingerprint.Length < 8 ? fingerprint.ToUpperInvariant() : $"{fingerprint[..4]}-{fingerprint[4..8]}".ToUpperInvariant();
+
     public static string NormalizeType(string? type) => type?.ToLowerInvariant() switch
     {
         "mobile" or "desktop" or "web" or "headless" or "server" => type!.ToLowerInvariant(),

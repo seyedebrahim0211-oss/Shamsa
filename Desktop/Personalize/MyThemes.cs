@@ -90,7 +90,7 @@ public static class MyThemes
         ThemeManifest? m = null;
         DesktopSettings? d = null;
         BitmapSource? thumb = null;
-        if (zip.GetEntry("theme.json") is { } tj)
+        if (zip.GetEntry("theme.json") is { } tj && tj.Length < 1024 * 1024)
             using (var r = new StreamReader(tj.Open())) m = JsonSerializer.Deserialize<ThemeManifest>(r.ReadToEnd(), new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
         if (zip.GetEntry("desktop.json") is { } dj && dj.Length < 4 * 1024 * 1024)
             using (var r = new StreamReader(dj.Open())) d = JsonSerializer.Deserialize<DesktopSettings>(r.ReadToEnd(), DesktopSettingsStore.Json);
@@ -99,7 +99,12 @@ public static class MyThemes
             try
             {
                 using var ms = new MemoryStream();
-                using (var s = wp.Open()) s.CopyTo(ms);
+                using (var s = wp.Open())
+                {
+                    var buffer = new byte[81920];
+                    for (int n; (n = s.Read(buffer)) > 0; ms.Write(buffer, 0, n))
+                        if (ms.Length > 64L * 1024 * 1024) throw new InvalidDataException("wallpaper too large");
+                }
                 ms.Position = 0;
                 var bi = new BitmapImage();
                 bi.BeginInit(); bi.CacheOption = BitmapCacheOption.OnLoad; bi.DecodePixelWidth = 220; bi.StreamSource = ms; bi.EndInit(); bi.Freeze();

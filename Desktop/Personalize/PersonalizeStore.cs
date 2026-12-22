@@ -23,6 +23,8 @@ public sealed class PersonalizeState
     public Dictionary<string, string> IconFiles { get; set; } = new();   // icon id → "path,index"
     public string? IconTheme { get; set; }
     public string? WallpaperPath { get; set; }
+    /// <summary>The file Windows really shows: the same picture, or its JPEG copy when Windows cannot use the original format.</summary>
+    public string? WallpaperFile { get; set; }
     public string WallpaperStyle { get; set; } = "Fill";
     public string? SolidColorHex { get; set; }
     public string? AccentHex { get; set; }
@@ -44,6 +46,8 @@ public sealed class SlideshowSettings
     public bool Shuffle { get; set; } = true;
     public bool BingDaily { get; set; }
     public string? LastBingDate { get; set; }
+    /// <summary>When the picture last changed, so "once a day" also works when the PC is restarted every day.</summary>
+    public DateTime? LastSlideUtc { get; set; }
 }
 
 public sealed class PersonalizeData

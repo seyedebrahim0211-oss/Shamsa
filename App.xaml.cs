@@ -76,7 +76,7 @@ public partial class App : Application
             return;
         }
 
-        string devSuffix = Environment.GetEnvironmentVariable("SHAMSA_DEV_INSTANCE") ?? string.Empty;
+        string devSuffix = AppPaths.DevSuffix;
         _singleInstanceMutex = new Mutex(true, MutexName + devSuffix, out bool isFirst);
         if (!isFirst)
         {
@@ -123,7 +123,7 @@ public partial class App : Application
             if (job.CanRetry) msg += " — برای تلاش دوباره، «صف کارهای رسانه» را از منوی سینی باز کنید.";
             Notifier.Show(msg, job.Result.Outputs.FirstOrDefault());
         };
-        _ = Task.Run(ExplorerMenu.Sync);
+        if (devSuffix.Length == 0) _ = Task.Run(ExplorerMenu.Sync); // the menu belongs to the installed copy
 
         Notifier.Requested += (msg, path) => Dispatcher.BeginInvoke(() => ShowNotification(msg, path));
         SettingsService.Changed += () => Dispatcher.BeginInvoke(() =>
@@ -161,7 +161,7 @@ public partial class App : Application
         if (postUpdate != null)
             Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () => ShowNotification(postUpdate));
 
-        // FFmpeg ships inside the installer; if it is missing (portable copy, deleted folder) say so right away.
+        // The installer carries no media engines: offer them once; later they are asked for when an action needs them.
         var ffmpegCheck = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
         ffmpegCheck.Tick += (_, _) =>
         {

@@ -90,6 +90,12 @@ public static class DesktopDisplay
         catch { return SystemParameters.WorkArea; }
     }
 
+    /// <summary>The whole target display (taskbar included), in DIPs.</summary>
+    internal static Rect BoundsDip(DesktopSettings s)
+    {
+        try { return ToDip(Target(s).Bounds); } catch { return Rect.Empty; }
+    }
+
     /// <summary>The target work area with its origin at (0,0): the space fence/widget coordinates are stored in.</summary>
     public static Rect RelativeWorkArea(DesktopSettings s)
     {

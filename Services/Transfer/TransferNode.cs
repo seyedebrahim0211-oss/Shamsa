@@ -65,15 +65,40 @@ internal sealed class TransferNode : IAsyncDisposable
         _wantedWebPort = webPort;
         _cert = certificate ?? Identity.Load();
         Fingerprint = Convert.ToHexString(SHA256.HashData(_cert.RawData)).ToLowerInvariant();
-        _http = new HttpClient(new SocketsHttpHandler
-        {
-            // LocalSend devices use self-signed certificates; identity is the fingerprint, as in the official apps.
-            SslOptions = { RemoteCertificateValidationCallback = (_, _, _, _) => true },
-            ConnectTimeout = TimeSpan.FromSeconds(4),
-            PooledConnectionIdleTimeout = TimeSpan.FromSeconds(30),
-        }) { Timeout = Timeout.InfiniteTimeSpan };
+        _http = CreateClient(TimeSpan.FromSeconds(4));
         _server = Build(port, webPort);
     }
+
+    /// <summary>
+    /// HTTP client for other LocalSend devices. Current LocalSend phones only talk to senders that present a TLS
+    /// client certificate (otherwise they answer with the TLS alert "certificate required"), so ours is always offered.
+    /// When <paramref name="pinned"/> is a certificate fingerprint, only the device that owns it is accepted.
+    /// </summary>
+    HttpClient CreateClient(TimeSpan connectTimeout, string? pinned = null, Action? onMismatch = null) => new(new SocketsHttpHandler
+    {
+        UseProxy = false, // LAN only: a system proxy or VPN client must never see these requests
+        AllowAutoRedirect = false,
+        SslOptions =
+        {
+            LocalCertificateSelectionCallback = (_, _, _, _, _) => _cert,
+            // Certificates are self-signed; identity is the fingerprint, as in the official apps.
+            RemoteCertificateValidationCallback = (_, certificate, _, _) =>
+            {
+                if (certificate == null) return false;
+                if (pinned == null || MatchesFingerprint(certificate.GetRawCertData(), pinned)) return true;
+                onMismatch?.Invoke();
+                return false;
+            },
+        },
+        ConnectTimeout = connectTimeout,
+        PooledConnectionIdleTimeout = TimeSpan.FromSeconds(30),
+    }) { Timeout = Timeout.InfiniteTimeSpan };
+
+    internal static bool MatchesFingerprint(byte[] certificate, string fingerprint) =>
+        Convert.ToHexString(SHA256.HashData(certificate)).Equals(fingerprint, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The newest known address of a device (its IP may have changed since the card was drawn).</summary>
+    public Peer Latest(Peer peer) => _peers.TryGetValue(peer.Fingerprint, out var current) ? current : peer;
 
     WebApplication Build(int port, int webPort)
     {
@@ -310,7 +335,7 @@ internal sealed class TransferNode : IAsyncDisposable
             s.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
             s.Bind(new IPEndPoint(IPAddress.Any, TransferProtocol.DefaultPort));
             int joined = 0;
-            foreach (var local in PhoneSession.Addresses())
+            foreach (var local in PhoneSession.LanAddresses())
                 try { s.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.AddMembership, new MulticastOption(TransferProtocol.MulticastGroup, local)); joined++; }
                 catch (SocketException) { }
             if (joined == 0) s.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.AddMembership, new MulticastOption(TransferProtocol.MulticastGroup));
@@ -359,7 +384,7 @@ internal sealed class TransferNode : IAsyncDisposable
     async Task SendMulticastAsync(DeviceInfo info)
     {
         var bytes = JsonSerializer.SerializeToUtf8Bytes(info, TransferProtocol.Json);
-        foreach (var local in PhoneSession.Addresses())
+        foreach (var local in PhoneSession.LanAddresses())
         {
             try
             {
@@ -442,6 +467,53 @@ internal sealed class TransferNode : IAsyncDisposable
     /// </summary>
     public async Task SendAsync(Peer peer, TransferSession session, IReadOnlyList<(string Path, string Name)> entries, string? pin = null)
     {
+        bool mismatch = false;
+        bool pinnable = peer.Protocol == "https" && peer.Fingerprint.Length == 64 && peer.Fingerprint.All(Uri.IsHexDigit);
+        using var http = CreateClient(TimeSpan.FromSeconds(8), pinnable ? peer.Fingerprint : null, () => mismatch = true);
+        try { await SendCoreAsync(http, peer, session, entries, pin); }
+        catch (OperationCanceledException) when (session.Cancel.IsCancellationRequested) { End(session, TransferState.Cancelled, "ارسال لغو شد"); }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or JsonException or UnauthorizedAccessException or OperationCanceledException)
+        {
+            AppLog.Warn($"Send to {peer.BaseUrl} failed: " + Describe(ex));
+            End(session, TransferState.Failed, mismatch
+                ? "هویت این دستگاه با چیزی که در شبکه اعلام شده یکی نیست؛ برای امنیت چیزی ارسال نشد. «تازه‌سازی» را بزنید."
+                : Explain(ex));
+        }
+    }
+
+    // The message goes first: the UI timer reads both as soon as the state says "finished".
+    static void End(TransferSession session, TransferState state, string message) { session.Message = message; session.State = state; }
+
+    static string Describe(Exception ex)
+    {
+        var parts = new List<string>();
+        for (Exception? e = ex; e != null; e = e.InnerException) parts.Add($"{e.GetType().Name}: {e.Message}");
+        return string.Join(" <- ", parts);
+    }
+
+    /// <summary>What went wrong, in words the user can act on.</summary>
+    internal static string Explain(Exception ex)
+    {
+        if (ex is FileNotFoundException or DirectoryNotFoundException) return "فایل انتخاب‌شده دیگر سر جایش نیست؛ دوباره انتخابش کنید.";
+        if (ex is UnauthorizedAccessException) return "اجازهٔ خواندن فایل داده نشد. شاید برنامهٔ دیگری آن را باز کرده باشد.";
+        for (Exception? e = ex; e != null; e = e.InnerException)
+        {
+            if (e is SocketException { SocketErrorCode: SocketError.ConnectionRefused })
+                return "گوشی پیدا شد ولی برنامهٔ انتقال روی آن باز نیست. آن را باز و روشن نگه دارید و دوباره بزنید.";
+            if (e is SocketException { SocketErrorCode: SocketError.ConnectionReset or SocketError.ConnectionAborted })
+                return "گوشی وسط کار اتصال را بست. صفحهٔ گوشی را روشن نگه دارید و دوباره بزنید.";
+            if (e is SocketException or TimeoutException)
+                return "گوشی پاسخ نداد. هر دو باید روی یک وای‌فای باشند؛ اگر VPN روشن است، دسترسی به شبکهٔ محلی را در آن باز کنید.";
+            if (e is System.Security.Authentication.AuthenticationException)
+                return "اتصال امن با گوشی برقرار نشد. برنامهٔ انتقال را روی گوشی به‌روز کنید و دوباره بزنید.";
+        }
+        if (ex is JsonException) return "پاسخ گوشی خوانا نبود. برنامهٔ انتقال را روی گوشی به‌روز کنید.";
+        if (ex is IOException) return "فایل خوانده نشد. شاید برنامهٔ دیگری آن را باز کرده باشد.";
+        return "ارتباط با گوشی قطع شد. دوباره امتحان کنید.";
+    }
+
+    async Task SendCoreAsync(HttpClient http, Peer peer, TransferSession session, IReadOnlyList<(string Path, string Name)> entries, string? pin)
+    {
         var ct = session.Cancel.Token;
         var files = new Dictionary<string, FileDto>();
         for (int i = 0; i < entries.Count; i++)
@@ -458,23 +530,23 @@ internal sealed class TransferNode : IAsyncDisposable
         session.State = TransferState.Waiting;
         session.Message = "منتظر تأیید روی " + peer.Alias + "…";
         var url = $"{peer.BaseUrl}{TransferProtocol.Api}/prepare-upload" + (pin != null ? "?pin=" + Uri.EscapeDataString(pin) : "");
-        using var prepare = await _http.PostAsJsonAsync(url, new PrepareUploadRequest { Info = Me(), Files = files }, TransferProtocol.Json, ct);
+        using var prepare = await http.PostAsJsonAsync(url, new PrepareUploadRequest { Info = Me(), Files = files }, TransferProtocol.Json, ct);
         switch ((int)prepare.StatusCode)
         {
             case 204:
                 foreach (var it in session.Items) { it.Done = it.Size; it.State = TransferState.Done; }
-                session.State = TransferState.Done; session.Message = "ارسال شد";
+                End(session, TransferState.Done, "ارسال شد");
                 return;
             case 401: throw new PinRequiredException();
-            case 403: session.State = TransferState.Declined; session.Message = peer.Alias + " درخواست را رد کرد"; return;
-            case 409: session.State = TransferState.Failed; session.Message = peer.Alias + " مشغول انتقال دیگری است"; return;
-            case 429: session.State = TransferState.Failed; session.Message = "درخواست‌ها زیاد بود؛ کمی بعد دوباره امتحان کنید"; return;
+            case 403: End(session, TransferState.Declined, peer.Alias + " درخواست را رد کرد"); return;
+            case 409: End(session, TransferState.Failed, peer.Alias + " مشغول انتقال دیگری است"); return;
+            case 429: End(session, TransferState.Failed, "درخواست‌ها زیاد بود؛ کمی بعد دوباره امتحان کنید"); return;
         }
-        if (!prepare.IsSuccessStatusCode) { session.State = TransferState.Failed; session.Message = $"گیرنده خطا داد ({(int)prepare.StatusCode})"; return; }
+        if (!prepare.IsSuccessStatusCode) { End(session, TransferState.Failed, $"گیرنده خطا داد ({(int)prepare.StatusCode})"); return; }
         var answer = await prepare.Content.ReadFromJsonAsync<PrepareUploadResponse>(TransferProtocol.Json, ct)
                      ?? throw new HttpRequestException("empty answer");
-        session.Start();
         session.Message = null;
+        session.Start();
         try
         {
             for (int i = 0; i < entries.Count; i++)
@@ -485,23 +557,23 @@ internal sealed class TransferNode : IAsyncDisposable
                 await using var stream = new FileStream(entries[i].Path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 17, true);
                 using var content = new ProgressContent(stream, item, session);
                 var upload = $"{peer.BaseUrl}{TransferProtocol.Api}/upload?sessionId={Uri.EscapeDataString(answer.SessionId)}&fileId={Uri.EscapeDataString(item.Id)}&token={Uri.EscapeDataString(token)}";
-                using var r = await _http.PostAsync(upload, content, ct);
+                using var r = await http.PostAsync(upload, content, ct);
                 item.State = r.IsSuccessStatusCode ? TransferState.Done : TransferState.Failed;
                 if (!r.IsSuccessStatusCode && (int)r.StatusCode is 403 or 409)
                 {
-                    session.State = TransferState.Cancelled; session.Message = "گیرنده انتقال را متوقف کرد"; return;
+                    End(session, TransferState.Cancelled, "گیرنده انتقال را متوقف کرد"); return;
                 }
             }
-            session.State = session.Items.Any(i => i.State == TransferState.Failed) ? TransferState.Failed : TransferState.Done;
-            session.Message = session.State == TransferState.Done ? "همهٔ فایل‌ها ارسال شد" : "برخی فایل‌ها ارسال نشدند";
+            if (session.Items.Any(i => i.State == TransferState.Failed)) End(session, TransferState.Failed, "برخی فایل‌ها ارسال نشدند");
+            else End(session, TransferState.Done, "همهٔ فایل‌ها ارسال شد");
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            session.State = TransferState.Cancelled; session.Message = "ارسال لغو شد";
+            End(session, TransferState.Cancelled, "ارسال لغو شد");
             try
             {
                 using var t = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-                using var _ = await _http.PostAsync($"{peer.BaseUrl}{TransferProtocol.Api}/cancel?sessionId={Uri.EscapeDataString(answer.SessionId)}", null, t.Token);
+                using var _ = await http.PostAsync($"{peer.BaseUrl}{TransferProtocol.Api}/cancel?sessionId={Uri.EscapeDataString(answer.SessionId)}", null, t.Token);
             }
             catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException) { }
         }
@@ -550,29 +622,35 @@ internal sealed class TransferNode : IAsyncDisposable
                 if (File.Exists(FilePath))
                 {
                     var pfx = ProtectedData.Unprotect(File.ReadAllBytes(FilePath), null, DataProtectionScope.CurrentUser);
-                    var cert = new X509Certificate2(pfx, (string?)null, X509KeyStorageFlags.UserKeySet);
+                    var cert = X509CertificateLoader.LoadPkcs12(pfx, null, X509KeyStorageFlags.UserKeySet);
                     if (cert.HasPrivateKey && cert.NotAfter > DateTime.Now.AddDays(30)) return cert;
                 }
             }
             catch (Exception ex) when (ex is CryptographicException or IOException or UnauthorizedAccessException) { AppLog.Warn("Transfer identity reset: " + ex.Message); }
-            var created = Create();
+            // Keep the PFX bytes themselves: the imported key is not exportable, so exporting it again always failed and
+            // the PC showed up on phones as a new, unknown device after every start.
+            var created = CreatePfx();
             try
             {
                 Directory.CreateDirectory(AppPaths.DataDir);
-                File.WriteAllBytes(FilePath, ProtectedData.Protect(created.Export(X509ContentType.Pfx), null, DataProtectionScope.CurrentUser));
+                File.WriteAllBytes(FilePath, ProtectedData.Protect(created, null, DataProtectionScope.CurrentUser));
             }
             catch (Exception ex) when (ex is CryptographicException or IOException or UnauthorizedAccessException) { AppLog.Warn("Transfer identity not saved: " + ex.Message); }
-            return created;
+            return Import(created);
         }
 
-        public static X509Certificate2 Create()
+        // Re-import so SChannel can use the private key for TLS.
+        static X509Certificate2 Import(byte[] pfx) => X509CertificateLoader.LoadPkcs12(pfx, null, X509KeyStorageFlags.UserKeySet);
+
+        public static X509Certificate2 Create() => Import(CreatePfx());
+
+        internal static byte[] CreatePfx()
         {
             using var rsa = RSA.Create(2048);
             var request = new CertificateRequest("CN=Negarkhaneh", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
             request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, false));
             using var cert = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(10));
-            // Re-import so SChannel can use the private key for TLS.
-            return new X509Certificate2(cert.Export(X509ContentType.Pfx), (string?)null, X509KeyStorageFlags.UserKeySet);
+            return cert.Export(X509ContentType.Pfx);
         }
     }
 }

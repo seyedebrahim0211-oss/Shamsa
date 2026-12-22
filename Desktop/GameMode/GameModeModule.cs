@@ -59,7 +59,7 @@ public sealed class GameModeModule : IDesktopModule
     public void Apply(DesktopSettings settings)
     {
         _s = settings;
-        if (!settings.Enabled || !settings.GameMode.Enabled) { Stop(); return; }
+        if (!settings.GameMode.Enabled || !(settings.Enabled || settings.Widgets.Enabled || settings.AnimateWallpaper || settings.WeatherWallpaper.Enabled)) { Stop(); return; }
         if (_timer != null) return;
         _timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(1500) };
         _timer.Tick += (_, _) => Tick();

@@ -326,9 +326,10 @@ public sealed class MediaTrimWindow : Window
 
     private void InitPlayer()
     {
+        if (!VlcManager.IsAvailable) return; // still frames until the user installs the player (play button)
         try
         {
-            Core.Initialize();
+            VlcManager.Initialize();
             _vlc = new LibVLC("--quiet", "--no-video-title-show", "--no-sub-autodetect-file", "--no-metadata-network-access");
             _player = new LibVLCSharp.Shared.MediaPlayer(_vlc) { EnableHardwareDecoding = true };
             _media = new Media(_vlc, new Uri(_file));
@@ -478,6 +479,7 @@ public sealed class MediaTrimWindow : Window
         if (_duration <= 0) return;
         if (_player == null)
         {
+            if (!VlcManager.IsAvailable && FfmpegSetupWindow.EnsureVlc("برای پخش زنده در پنجرهٔ برش، VLC لازم است؛ خود برش بدون آن هم کار می‌کند.")) { InitPlayer(); return; }
             _status.Text = "پخش زنده در دسترس نیست؛ پیش‌نمایش با تصویر ثابت.";
             return;
         }

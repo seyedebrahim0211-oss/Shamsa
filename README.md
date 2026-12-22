@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/.NET-8.0-14B8A6?style=flat-square" alt=".NET 8"/>
+  <img src="https://img.shields.io/badge/.NET-10.0-14B8A6?style=flat-square" alt=".NET 10"/>
   <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11-0B1324?style=flat-square" alt="Windows"/>
   <img src="https://img.shields.io/badge/Version-3.14.1-F6D379?style=flat-square" alt="Version 3.14.1"/>
   <img src="https://img.shields.io/badge/License-MIT-E5B85B?style=flat-square" alt="MIT License"/>
@@ -24,7 +24,7 @@
 
 برای ارسال، فایل‌ها را در منوی دایره‌ای با Alt ← به گوشی انتخاب کنید یا از صفحهٔ اصلی روی «ارسال به گوشی» کلیک کنید. فقط در شبکهٔ خصوصی مطمئن استفاده کنید. لینک HTTP رمزگذاری نشده و تا ۱۵ دقیقه یا بستن پنجره معتبر است. در صورت وجود چند کارت شبکه، نشانی درست را انتخاب و دوباره کد بسازید. دریافت از گوشی جداست و ذخیرهٔ هر فایل تأیید می‌خواهد.
 
-دستیار از کلید شخصی در همان صفحه استفاده می‌کند. فایل تقویم، متن آهنگ و دفتر مالی محلی هستند. ارقام دفتر به تومان‌اند و به Ayasa Finance ارسال نمی‌شوند. نرم‌افزار به صورت نصبی و پرتابل موتور انتقال را همراه دارد. برای ساخت از سورس، SDK نسخهٔ ۸ با ASP.NET Core و Windows Desktop لازم است.
+دستیار از کلید شخصی در همان صفحه استفاده می‌کند. فایل تقویم، متن آهنگ و دفتر مالی محلی هستند. ارقام دفتر به تومان‌اند و به Ayasa Finance ارسال نمی‌شوند. نرم‌افزار به صورت نصبی و پرتابل موتور انتقال را همراه دارد. برای ساخت از سورس، SDK نسخهٔ ۱۰ با ASP.NET Core و Windows Desktop لازم است.
 
 ## نگارخانه ۳٫۶
 

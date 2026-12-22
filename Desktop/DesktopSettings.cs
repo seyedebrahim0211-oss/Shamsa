@@ -273,7 +273,7 @@ public sealed class WidgetPlacement
 
 public sealed class WidgetsSettings
 {
-    public string Surface { get; set; } = "theme";
+    public string Surface { get; set; } = "frost";
     public bool Enabled { get; set; } = false;
     public List<WidgetPlacement> Items { get; set; } = new();
     public string? EyvanFile { get; set; }
@@ -288,9 +288,9 @@ public sealed class WidgetsSettings
     public bool LockPositions { get; set; } = false;
     /// <summary>
     /// Keep the Windows time zone (system clock and date) in step with the public IP's location — e.g. the
-    /// VPN exit country. Sends one request to ipwho.is on start, every 30 minutes and when the network changes.
+    /// VPN exit country. Off by default: it sends the IP to a third party and changes a Windows setting. Sends one request to ipwho.is on start, every 30 minutes and when the network changes.
     /// </summary>
-    public bool SyncSystemTimeZoneWithIp { get; set; } = true;
+    public bool SyncSystemTimeZoneWithIp { get; set; } = false;
     /// <summary>Clock used to show prayer times and weather for any chosen city (default: Tehran time).</summary>
     public string PrayerWeatherZoneId { get; set; } = "Iran Standard Time";
 }

@@ -60,6 +60,72 @@ internal static class PersonalizeNative
         try { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST | SHCNF_FLUSH, IntPtr.Zero, IntPtr.Zero); } catch { }
     }
 
+    // ------------------------------------------------------------------ IDesktopWallpaper (Windows 8+)
+
+    /// <summary>The shell's own wallpaper interface. It covers every monitor and ends a Windows slideshow, which SPI does not.</summary>
+    [ComImport, Guid("B92B56A9-8B55-4E14-9A89-0199BBB6F93B"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IDesktopWallpaper
+    {
+        void SetWallpaper([MarshalAs(UnmanagedType.LPWStr)] string? monitorId, [MarshalAs(UnmanagedType.LPWStr)] string wallpaper);
+        [return: MarshalAs(UnmanagedType.LPWStr)] string GetWallpaper([MarshalAs(UnmanagedType.LPWStr)] string? monitorId);
+        [return: MarshalAs(UnmanagedType.LPWStr)] string GetMonitorDevicePathAt(uint index);
+        uint GetMonitorDevicePathCount();
+        void GetMonitorRECT([MarshalAs(UnmanagedType.LPWStr)] string monitorId, IntPtr rect);
+        void SetBackgroundColor(uint color);
+        uint GetBackgroundColor();
+        void SetPosition(int position);
+        int GetPosition();
+    }
+
+    /// <summary>Position values of IDesktopWallpaper: center 0, tile 1, stretch 2, fit 3, fill 4, span 5.</summary>
+    public static bool TrySetWallpaperByShell(string file, int position)
+    {
+        object? com = null;
+        try
+        {
+            var type = Type.GetTypeFromCLSID(new Guid("C2CF3110-460E-4FC1-B9D0-8A1C0C9CC4BD"));
+            if (type == null || (com = Activator.CreateInstance(type)) is not IDesktopWallpaper shell) return false;
+            shell.SetPosition(position);
+            shell.SetWallpaper(null, file);
+            return true;
+        }
+        catch (Exception ex) { Services.AppLog.Warn("IDesktopWallpaper: " + ex.Message); return false; }
+        finally { if (com != null) Marshal.FinalReleaseComObject(com); }
+    }
+
+    private const uint SPI_GETDISABLEOVERLAPPEDCONTENT = 0x1040, SPI_SETDISABLEOVERLAPPEDCONTENT = 0x1041;
+
+    /// <summary>
+    /// Accessibility › "Show desktop background image" switched off hides every wallpaper. Turning it on is what the
+    /// user asked for by choosing a picture. Returns true when it had to be changed.
+    /// </summary>
+    public static bool EnsureBackgroundImagesVisible()
+    {
+        IntPtr value = Marshal.AllocHGlobal(4);
+        try
+        {
+            Marshal.WriteInt32(value, 0);
+            if (!SystemParametersInfoPtr(SPI_GETDISABLEOVERLAPPEDCONTENT, 0, value, 0) || Marshal.ReadInt32(value) == 0) return false;
+            return SystemParametersInfoPtr(SPI_SETDISABLEOVERLAPPEDCONTENT, 0, IntPtr.Zero, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+        }
+        finally { Marshal.FreeHGlobal(value); }
+    }
+
+    /// <summary>True when an organisation policy fixes the wallpaper; nothing an app does can change it then.</summary>
+    public static bool WallpaperLockedByPolicy()
+    {
+        foreach (var root in new[] { Microsoft.Win32.Registry.CurrentUser, Microsoft.Win32.Registry.LocalMachine })
+            try
+            {
+                using var fixedKey = root.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Policies\ActiveDesktop");
+                if (fixedKey?.GetValue("NoChangingWallPaper") is int and not 0) return true;
+                using var system = root.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Policies\System");
+                if (system?.GetValue("Wallpaper") is string { Length: > 0 }) return true;
+            }
+            catch (Exception ex) when (ex is System.Security.SecurityException or IOException or UnauthorizedAccessException) { }
+        return false;
+    }
+
     public static string GetCurrentWallpaper()
     {
         var sb = new StringBuilder(520);

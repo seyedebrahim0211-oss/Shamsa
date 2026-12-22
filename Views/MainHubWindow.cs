@@ -254,7 +254,7 @@ public sealed class MainHubWindow : Window
         Add(new HubPage
         {
             Id = "personalize", Group = "desktop", Glyph = "", Title = "شخصی‌سازی ویندوز",
-            Keywords = "personalize windows icons this pc recycle bin wallpaper cursor شخصی‌سازی آیکون این رایانه سطل بازیافت تصویر زمینه نشانگر",
+            Keywords = "personalize windows icons this pc recycle bin cursor شخصی‌سازی آیکون این رایانه سطل بازیافت نشانگر",
             DesktopPage = "personalize", Factory = () => DesktopView()
         });
 
@@ -279,7 +279,7 @@ public sealed class MainHubWindow : Window
     private void Add(HubPage p) => _pages.Add(p);
 
     /// <summary>Desktop pages shown directly in the sidebar; the rest live in the folded «پیشرفته» section (and search).</summary>
-    private static readonly HashSet<string> EssentialDesktop = new() { "home", "theme", "topbar", "dock", "widgets", "fences", "launcher" };
+    private static readonly HashSet<string> EssentialDesktop = new() { "home", "background", "theme", "widgets", "topbar", "dock", "fences", "launcher" };
 
     private HubPage? Find(string id) => _pages.FirstOrDefault(p => p.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
 
@@ -835,8 +835,8 @@ public sealed class MainHubWindow : Window
         new("dashboard-organize", "مرتب‌سازی هوشمند", "پوشهٔ شلوغی مثل Downloads را انتخاب کنید؛ پیش از جابه‌جایی پیش‌نمایش می‌بینید و هر وقت خواستید همه چیز برمی‌گردد.", "files.organize", "حالت خودکار پوشه را همیشه مرتب نگه می‌دارد."),
         new("recorder", "ضبط صفحه و اسکرین‌شات", "کل صفحه، یک ناحیه یا یک پنجره را با صدا ضبط کنید. Ctrl+Alt+R شروع/توقف و Ctrl+Alt+S اسکرین‌شات است.", "capture.recorder", "نمایش کلیک‌ها برای ویدیوی آموزشی عالی است."),
         new("folder-studio", "استودیو پوشه", "به پوشه‌ها آیکون دلخواه بدهید یا پوشه‌های خصوصی را با رمز AES-256 قفل کنید.", "folders.studio", "رمز را جایی یادداشت کنید؛ بدون آن پوشه باز نمی‌شود."),
-        new("studio-home", "محیط دسکتاپ", "با یک کلیک یک تم کامل (نوار بالا، داک، ویجت و پس‌زمینه) را روشن کنید. دکمهٔ «بازگردانی دسکتاپ ویندوز» پایین نوار کناری همیشه همه چیز را برمی‌گرداند.", "desktop.home", "تنظیمات جزئی‌تر در بخش «دسکتاپ · پیشرفته» است."),
-        new("widgets-preview", "ویجت‌ها", "تقویم شمسی، اوقات شرعی، آب‌وهوا و شعر روز را روی دسکتاپ بگذارید و با موس جابه‌جا کنید.", "desktop.widgets", "ظاهر شیشه‌ای را از همین بخش روشن کنید."),
+        new("studio-home", "محیط دسکتاپ", "پس‌زمینه، تم و ویجت‌ها هر کدام بخش جدا دارند؛ محیط کامل (نوار بالا و داک) هم با یک کلیک روشن می‌شود. دکمهٔ «بازگردانی دسکتاپ ویندوز» پایین نوار کناری همیشه همه چیز را برمی‌گرداند.", "desktop.home", "تنظیمات جزئی‌تر در بخش «دسکتاپ · پیشرفته» است."),
+        new("widgets-preview", "ویجت‌ها", "یک «ست آماده» بزنید یا تقویم شمسی، اوقات شرعی، آب‌وهوا و ساعت را تک‌تک روی دسکتاپ بگذارید و با موس جابه‌جا کنید.", "desktop.widgets", "ظاهرهای شیشه‌ای در همین بخش است."),
         new("studio-dock", "داک و جستجوی سریع", "برنامه‌های پرکاربرد را در داک پین کنید و با Ctrl+Alt+Space هر برنامه یا فایلی را سریع پیدا کنید.", "desktop.dock", "روی هر آیکون داک راست‌کلیک کنید."),
     };
 
@@ -1001,7 +1001,7 @@ public sealed class MainHubWindow : Window
         bool autoReady = Directory.Exists(s.AutoOrganizeFolder);
         cards.Children.Add(FeatureCard("", "مرتب‌سازی خودکار", autoReady ? "پوشه: " + Path.GetFileName(s.AutoOrganizeFolder.TrimEnd('\\')) : "اول یک پوشه انتخاب کن",
             autoReady ? s.AutoOrganizeEnabled : null, autoReady ? v => SettingsService.Update(x => x.AutoOrganizeEnabled = v) : null, "files.organize"));
-        cards.Children.Add(FeatureCard("", "شخصی‌سازی ویندوز", "آیکون‌ها، این رایانه، تصویر زمینه و…", null, null, "personalize"));
+        cards.Children.Add(FeatureCard("\uEB9F", "پس‌زمینه", "عکس، رنگ، اسلایدشو و پس‌زمینهٔ زنده", null, null, "desktop.background"));
         cards.Children.Add(FeatureCard("", "به‌روزرسانی", UpdateStatus(), null, null, "settings"));
         cards.Children.Add(FeatureCard("\uE91B", "واترمارک حرفه‌ای", MediaActions.IsWatermarkConfigured ? "آماده · جابه‌جایی با موس" : "متن یا لوگو را تنظیم کنید", null, null, "files.media"));
         cards.Children.Add(FeatureCard("\uE768", "آموزش تصویری", "قدم‌به‌قدم با تصویر و «امتحانش کن»", null, null, "help"));
