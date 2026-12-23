@@ -182,7 +182,9 @@ internal sealed class ReceiveCoordinator
             ModifiedUtc = ParseTime(f.Metadata?.Modified),
             Token = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant(),
         }).ToList();
-        foreach (var item in items) item.Path = TransferProtocol.UniqueTarget(folder, item.Name, reserved);
+        foreach (var item in items)
+            // A folder that was sent stays as it is; loose files may go to "Images", "Videos", …
+            item.Path = TransferProtocol.UniqueTarget(folder, SubfolderFor?.Invoke(item.Name) is { } sub && !item.Name.Contains(Path.DirectorySeparatorChar) ? Path.Combine(sub, item.Name) : item.Name, reserved);
 
         var session = new TransferSession
         {
@@ -304,6 +306,9 @@ internal sealed class ReceiveCoordinator
             CompleteIfOver(session);
         }
     }
+
+    /// <summary>Folder (inside the receive folder) for a loose file; null = the receive folder itself.</summary>
+    public Func<string, string?>? SubfolderFor { get; set; }
 
     /// <summary>How long a file that broke off may still be sent again before the batch counts as finished.</summary>
     internal static TimeSpan RetryGrace { get; set; } = TimeSpan.FromSeconds(8);

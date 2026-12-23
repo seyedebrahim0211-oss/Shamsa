@@ -23,7 +23,7 @@ public sealed class DesktopStudioWindow : Window
         Title = "استودیو دسکتاپ نگارخانه";
         Width = 980; Height = 680; MinWidth = 760; MinHeight = 520;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        FlowDirection = FlowDirection.RightToLeft;
+        Views.RtlWindow.Use(this);
         SetResourceReference(BackgroundProperty, "BgBrush");
         SetResourceReference(ForegroundProperty, "TextBrush");
         SetResourceReference(FontFamilyProperty, "UiFont");

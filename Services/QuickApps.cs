@@ -34,6 +34,9 @@ public static class QuickApps
         new() { Name = "پنل سریع", Target = "negar:panel", Icon = "⚡" },
         new() { Name = "نگارخانه", Target = "negar:hub", Icon = "🖼" },
         new() { Name = "قفل صفحه", Target = "negar:lock", Icon = "🔒" },
+        new() { Name = "از گوشی", Target = "negar:receive", Icon = "📥" },
+        new() { Name = "کاور ویدیو", Target = "negar:cover", Icon = "🎬" },
+        new() { Name = "زیرنویس خودکار", Target = "negar:autosub", Icon = "🎙" },
     };
 
     public static IReadOnlyList<QuickApp> Folders()
@@ -139,6 +142,9 @@ public static class QuickApps
                 case "negar:screenshot": Recording.RecorderFeature.TakeScreenshot(); return;
                 case "negar:record": Views.MainHubWindow.Opener?.Invoke("capture.recorder"); return;
                 case "negar:phone": Views.PhoneWindow.Pick(); return;
+                case "negar:autosub": Views.AutoSubtitleWindow.Pick(); return;
+                case "negar:cover": Views.VideoCoverWindow.Pick(); return;
+                case "negar:receive": Views.PhoneWindow.Receive(); return;
                 case "negar:convert": Views.MainHubWindow.Opener?.Invoke("files.convert"); return;
                 case "negar:shelf": Views.QuickPanel.Shelf?.Invoke(); return;
                 case "negar:panel": Views.QuickPanel.Open(); return;

@@ -81,8 +81,8 @@ internal static partial class QuickPanel
         }
         var work=SystemParameters.WorkArea;
         var panel=new Window { Title="نگارخانه · پنل سریع",Width=Math.Min(740,work.Width),Height=Math.Min(645,work.Height),
-            Background=Night,Foreground=Brushes.White,FlowDirection=FlowDirection.RightToLeft,WindowStartupLocation=WindowStartupLocation.CenterScreen };
-        window=panel;
+            Background=Night,Foreground=Brushes.White,WindowStartupLocation=WindowStartupLocation.CenterScreen };
+        window=RtlWindow.Use(panel);
         var scroll=new ScrollViewer {Content=body,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
         var dock=new DockPanel {Margin=new Thickness(14)};
         var header=Row(Btn("خانه",()=>Page(Home)),Btn("برنامه‌ریز",()=>Page(Agenda)),Btn("موسیقی",()=>Page(Music)),
@@ -128,7 +128,7 @@ internal static partial class QuickPanel
             Card(Label("امروز",17),Mini("tasks"),Mini("water")),Card(Mini("music"))})
         {tile.Width=302; tiles.Children.Add(tile);}
         return Stack(Card(stats,day,start),
-            Card(Label("فرمان فارسی  ·  مثلاً «صدا روی پنجاه»"),command,Row(run,voice,Btn("ارسال به گوشی",PhoneWindow.Pick),Btn("دریافت از گوشی",()=>PhoneWindow.Open([])))),tiles);
+            Card(Label("فرمان فارسی  ·  مثلاً «صدا روی پنجاه»"),command,Row(run,voice,Btn("ارسال به گوشی",PhoneWindow.Pick),Btn("دریافت از گوشی",PhoneWindow.Receive))),tiles);
     }
     internal static string PrayerLine(Shamsa.Desktop.Smart.Modes.PrayerClock.NextAzan? next) =>
         next == null ? "" : "   ·   "+Shamsa.Desktop.Smart.Modes.PrayerClock.Duration(next.Remaining)+

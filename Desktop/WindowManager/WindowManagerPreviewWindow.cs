@@ -19,7 +19,7 @@ public sealed class WindowManagerPreviewWindow : Window
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         ResizeMode = ResizeMode.NoResize;
         ShowInTaskbar = false;
-        FlowDirection = FlowDirection.RightToLeft;
+        Views.RtlWindow.Use(this);
         FontFamily = DesktopTheme.Font;
         Background = new SolidColorBrush(Color.FromRgb(0x0A, 0x12, 0x24));
 

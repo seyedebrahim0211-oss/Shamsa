@@ -36,6 +36,18 @@ public sealed class CompressionSettings
     [System.Text.Json.Serialization.JsonIgnore]
     public double BitrateScale { get; set; } = 1;
 
+    /// <summary>The size limit also holds for sound files (Eitaa, WhatsApp); set by presets, never saved.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool LimitAudio { get; set; }
+
+    /// <summary>Audio bitrate that keeps a sound file of this length below the limit, never above the chosen one.</summary>
+    public int AudioKbpsFor(double seconds)
+    {
+        int kbps = EffectiveAudioKbps;
+        if (!LimitAudio || TargetVideoSizeMb <= 0 || seconds <= 1) return kbps;
+        return Math.Clamp((int)(TargetVideoSizeMb * 1048576L * 8 * 0.97 / seconds / 1000), 24, Math.Max(24, kbps));
+    }
+
     public int EffectiveVideoCrf => Math.Clamp((int)Math.Round(38.0 - (QualityPercent - 15) * (18.0 / 80.0)), 18, 38);
     public int EffectiveAudioKbps => AudioKbps > 0
         ? Math.Clamp(AudioKbps, 24, 320)

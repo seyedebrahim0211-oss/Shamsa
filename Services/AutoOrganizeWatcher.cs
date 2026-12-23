@@ -20,6 +20,8 @@ public sealed class AutoOrganizeWatcher : IDisposable
 
     public void Start(string folder)
     {
+        // Called after every settings change: starting over would forget the files that are still being checked.
+        if (_watcher != null && string.Equals(_folder, folder, StringComparison.OrdinalIgnoreCase)) return;
         Stop();
         if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder)) return;
 
@@ -33,7 +35,13 @@ public sealed class AutoOrganizeWatcher : IDisposable
         _watcher.Created += (_, e) => Track(e.FullPath);
         _watcher.Renamed += (_, e) => Track(e.FullPath); // browsers rename .crdownload → final name
         _watcher.Changed += (_, e) => Track(e.FullPath);
-        _watcher.Error += (_, e) => AppLog.Error("Auto-organize watcher error", e.GetException());
+        var watcher = _watcher;
+        _watcher.Error += (_, e) =>
+        {
+            AppLog.Error("Auto-organize watcher error", e.GetException());
+            // A folder that was removed and made again needs a new watcher; the next Start makes it.
+            if (e.GetException() is not InternalBufferOverflowException) Interlocked.CompareExchange(ref _watcher, null, watcher)?.Dispose();
+        };
 
         _timer = new Timer(_ => Tick(), null, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2));
         AppLog.Info($"Auto-organize watching {folder}");

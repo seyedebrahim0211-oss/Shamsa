@@ -23,7 +23,7 @@ public sealed class IconPickerWindow : Window
         Title = "انتخاب آیکن";
         Width = 560; Height = 480; MinWidth = 420; MinHeight = 340;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        FlowDirection = FlowDirection.RightToLeft;
+        Views.RtlWindow.Use(this);
         FontFamily = DesktopTheme.Font;
         SetResourceReference(BackgroundProperty, "BgBrush");
         SetResourceReference(ForegroundProperty, "TextBrush");

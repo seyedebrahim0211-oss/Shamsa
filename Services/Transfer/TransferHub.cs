@@ -59,6 +59,7 @@ internal static class TransferHub
             if (_node is { Disposed: false } running) return running;
             var node = await Factory();
             node.Receiver.Approve = ApproveAsync;
+            node.Receiver.SubfolderFor = name => TransferSettings.Current.SortByKind ? SmartOrganizerService.CategoryFolders[FileKinds.FromExtension(Path.GetExtension(name))] : null;
             node.Receiver.TextReceived += r => _ = DeliverTextAsync(r);
             node.Receiver.SessionFinished += Finished;
             _node = node;
@@ -137,14 +138,17 @@ internal static class TransferHub
     static void Finished(TransferSession s)
     {
         if (!s.Incoming) return;
-        var first = s.Items.FirstOrDefault(i => i.State == TransferState.Done)?.Path;
+        var arrived = s.Items.Where(i => i.State == TransferState.Done && i.Path != null).Select(i => i.Path!).ToArray();
+        var first = arrived.FirstOrDefault();
+        ReceiveHistory.Add(s);
+        if (TransferSettings.Current.CopyWhenDone && arrived.Length > 0) Ui(() => ShellActions.TrySetClipboardFiles(arrived));
         if (s.State != TransferState.Done)
         {
             // With the window closed nobody would ever know that something is missing.
             if (Ask == null) Notifier.Show($"دریافت از «{s.PeerAlias}» کامل نشد: {s.Message}", first);
             return;
         }
-        Notifier.Show($"{TransferProtocol.Fa(s.Items.Count)} فایل از «{s.PeerAlias}» دریافت شد.", first);
+        Notifier.Show($"{TransferProtocol.Fa(s.Items.Count)} فایل از «{s.PeerAlias}» دریافت شد" + (TransferSettings.Current.CopyWhenDone ? " و آمادهٔ چسباندن است." : "."), first);
         if (TransferSettings.Current.OpenFolderWhenDone && first != null)
             Ui(() => ShellActions.RevealInExplorer(first));
     }

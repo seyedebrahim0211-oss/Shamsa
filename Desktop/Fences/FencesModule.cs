@@ -112,12 +112,12 @@ public sealed class FencesModule : IDesktopModule
             content.Width = 360; content.Height = 250; content.Margin = new Thickness(8);
             panel.Children.Add(content);
         }
-        return new Window
+        return Views.RtlWindow.Use(new Window
         {
-            Title = "پیش‌نمایش گروه‌بندی دسکتاپ", Width = 1180, Height = 620, FlowDirection = FlowDirection.RightToLeft,
+            Title = "پیش‌نمایش گروه‌بندی دسکتاپ", Width = 1180, Height = 620,
             Background = new LinearGradientBrush(Color.FromRgb(0x0F, 0x76, 0x6E), Color.FromRgb(0x1E, 0x1B, 0x4B), 30),
             Content = panel, FontFamily = DesktopTheme.Font
-        };
+        });
     }
 }
 

@@ -184,7 +184,7 @@ public partial class DonutMenuWindow : Window
             "sub:audio" or "mp3" or "wav" or "m4a" or "flac" or "opus" or "normalize" or "silence" => "#CCFBBF24",
             "png" or "jpg" or "webp" or "avif" or "ico" or "bmp" or "sub:resize" or "resize" or "gray" or "strip" or "rotate"
                 or "sub:crop" or "crop" or "watermark" => "#CC38BDF8",
-            "trim" or "mute" or "sub:subtitle" or "subburn" or "subsoft" => "#CCF472B6",
+            "trim" or "cover" or "split" or "autosub" or "mute" or "sub:subtitle" or "subburn" or "subsoft" => "#CCF472B6",
             "pdf" or "pdfmerge" or "pdfimages" or "ocr" or "sub:pdfpages" or "pdfsplit" or "pdfrotate" or "pdfextract" or "pdflock" or "pdfunlock" => "#CCF87171",
             _ => "#CCE5B85B"
         };

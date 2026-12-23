@@ -60,6 +60,10 @@ internal sealed class PhoneWindow : Window
     readonly HashSet<TransferSession> _seen = []; // transfers whose result has been on the screen
     readonly List<UIElement> _texts = [];         // received messages that have not been closed yet
     readonly StackPanel _trusted = new();
+    readonly StackPanel _recent = new();
+    readonly Border _recentCard = new() { Visibility = Visibility.Collapsed };
+    readonly TextBlock _shortcutHint = ToolUi.Label("", 12, ToolUi.Muted);
+    readonly StackPanel _shortcut = new();
     bool _sent; // the selection has reached a device: new files start a new selection
     bool _starting;
 
@@ -67,10 +71,24 @@ internal sealed class PhoneWindow : Window
 
     public static void Open(string[] paths)
     {
-        if (_instance == null) { _instance = new PhoneWindow(paths); _instance.Show(); return; }
-        if (_instance.WindowState == WindowState.Minimized) _instance.WindowState = WindowState.Normal;
-        _instance.Activate();
+        if (_instance == null) { _instance = new PhoneWindow(paths); _instance.BringToFront(); return; }
+        _instance.BringToFront();
         if (paths.Length > 0) { _instance.AddPaths(paths); _instance.Go(1); }
+    }
+
+    /// <summary>Straight to the receive page, wherever the window was.</summary>
+    public static void Receive()
+    {
+        Open([]);
+        _instance?.Go(0);
+    }
+
+    /// <summary>The shortcut: brings the receive page up, and puts it away when it is already in front.</summary>
+    public static void ToggleReceive()
+    {
+        if (_instance is { IsActive: true } w && w.WindowState != WindowState.Minimized && w._overlay.Visibility != Visibility.Visible
+            && w._nav[0].Page.Visibility == Visibility.Visible) w.WindowState = WindowState.Minimized; // minimised, not closed: phones still see this PC
+        else Receive();
     }
 
     public static void Pick()
@@ -124,8 +142,8 @@ internal sealed class PhoneWindow : Window
         AddPaths(paths);
         Go(paths.Length > 0 ? 1 : 0);
 
-        Drop += (_, e) => { if (e.Data.GetData(DataFormats.FileDrop) is string[] dropped) { AddPaths(dropped); Go(1); } };
-        DragOver += (_, e) => { e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; };
+        Drop += (_, e) => { if (!_draggingOut && e.Data.GetData(DataFormats.FileDrop) is string[] dropped) { AddPaths(dropped); Go(1); } };
+        DragOver += (_, e) => { e.Effects = !_draggingOut && e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; };
         _tick.Tick += (_, _) => _onTick?.Invoke();
         Loaded += async (_, _) => await StartAsync();
         Closing += (_, e) =>
@@ -145,6 +163,12 @@ internal sealed class PhoneWindow : Window
             HideOverlay();
         };
         NetworkChange.NetworkAddressChanged += OnNetworkChanged;
+        ReceiveHistory.Changed += OnHistoryChanged;
+        HotkeyRegistry.Changed += RenderShortcutHint;
+        RenderRecent();
+        RenderShortcutHint();
+        IsVisibleChanged += (_, _) => { if (IsVisible) RenderRecent(); };
+        Activated += (_, _) => RenderRecent(); // files may have been moved or deleted meanwhile
     }
 
     // ================================================================== lifecycle
@@ -229,6 +253,9 @@ internal sealed class PhoneWindow : Window
         _tick.Stop();
         _scan?.Cancel();
         NetworkChange.NetworkAddressChanged -= OnNetworkChanged;
+        ReceiveHistory.Changed -= OnHistoryChanged;
+        HotkeyRegistry.Changed -= RenderShortcutHint;
+        TransferShortcut.Choosing = false;
         if (TransferHub.Ask == AskAsync) TransferHub.Ask = null;
         if (TransferHub.ShowText == ShowText) TransferHub.ShowText = null;
         _pendingAsk?.TrySetResult(null);
@@ -243,6 +270,7 @@ internal sealed class PhoneWindow : Window
     }
 
     void OnNetworkChanged(object? sender, EventArgs e) => Dispatcher.BeginInvoke(() => { if (!_closed) RefreshIdentity(); });
+    void OnHistoryChanged() => Dispatcher.BeginInvoke(() => { if (!_closed) RenderRecent(); });
     void OnPeersChanged() => Dispatcher.BeginInvoke(RenderDevices);
     void OnIncomingStarted(TransferSession s) => Dispatcher.BeginInvoke(() =>
     {
@@ -350,7 +378,7 @@ internal sealed class PhoneWindow : Window
         foreach (var (n, t) in new[] { ("۱", "اپ نگارخانه (اندروید) یا LocalSend (اندروید و آیفون) را روی گوشی باز کنید."), ("۲", "فایل‌ها را انتخاب کنید و «ارسال» را بزنید."), ("۳", "نام این رایانه را از «دستگاه‌های نزدیک» لمس کنید.") })
             steps.Children.Add(Step(n, t));
         var get = Ghost("دریافت اپ LocalSend", (_, _) => ShellActions.OpenPath("https://localsend.org/fa/download"));
-        var app = Ghost("اپ نگارخانه برای اندروید", (_, _) => ShowAndroidApp());
+        var app = Ghost("اپ نگارخانه برای اندروید", async (_, _) => await ShowAndroidAppAsync());
         var gets = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 10, 0, 0) };
         gets.Children.Add(app);
         gets.Children.Add(get);
@@ -404,7 +432,7 @@ internal sealed class PhoneWindow : Window
         page.Children.Add(bottomStack);
 
         var hero = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
-        hero.Children.Add(Radar(210, "\uE977", 42));
+        hero.Children.Add(Radar(190, "\uE977", 40));
         _alias.HorizontalAlignment = HorizontalAlignment.Center;
         _alias.Margin = new Thickness(0, 10, 0, 2);
         hero.Children.Add(_alias);
@@ -421,9 +449,142 @@ internal sealed class PhoneWindow : Window
             Background = Glass, BorderBrush = Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(99),
             Padding = new Thickness(16, 7, 16, 7), Margin = new Thickness(0, 12, 0, 0), HorizontalAlignment = HorizontalAlignment.Center, Child = pill
         });
-        page.Children.Add(hero);
+        _shortcutHint.HorizontalAlignment = HorizontalAlignment.Center;
+        _shortcutHint.Margin = new Thickness(0, 8, 0, 0);
+        hero.Children.Add(_shortcutHint);
+
+        var middle = new Grid();
+        middle.ColumnDefinitions.Add(new ColumnDefinition());
+        middle.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        middle.Children.Add(hero);
+        BuildRecent();
+        Grid.SetColumn(_recentCard, 1);
+        middle.Children.Add(_recentCard);
+        page.Children.Add(middle);
         return page;
     }
+
+    // ---- what arrived lately
+
+    void BuildRecent()
+    {
+        var clear = Ghost("پاک کردن فهرست", (_, _) => ReceiveHistory.Clear());
+        clear.Padding = new Thickness(10, 3, 10, 3);
+        clear.FontSize = 11.5;
+        clear.ToolTip = "فقط این فهرست پاک می‌شود؛ خود فایل‌ها می‌مانند.";
+        var head = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+        DockPanel.SetDock(clear, Dock.Right);
+        head.Children.Add(clear);
+        head.Children.Add(CardTitle("\uE81C", "آخرین دریافت‌ها"));
+        var body = new DockPanel();
+        DockPanel.SetDock(head, Dock.Top);
+        body.Children.Add(head);
+        body.Children.Add(new ScrollViewer { Content = _recent, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        _recentCard.Width = 400;
+        _recentCard.Background = Glass; _recentCard.BorderBrush = Line; _recentCard.BorderThickness = new Thickness(1);
+        _recentCard.CornerRadius = new CornerRadius(20);
+        _recentCard.Padding = new Thickness(16, 14, 12, 12);
+        _recentCard.Margin = new Thickness(18, 0, 0, 0);
+        _recentCard.Child = body;
+    }
+
+    void RenderRecent()
+    {
+        var files = ReceiveHistory.All;
+        _recentCard.Visibility = files.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        _recent.Children.Clear();
+        foreach (var f in files.Take(30)) _recent.Children.Add(RecentRow(f));
+    }
+
+    FrameworkElement RecentRow(ReceivedFile file)
+    {
+        bool here = File.Exists(file.Path);
+        string name = System.IO.Path.GetFileName(file.Path);
+        var g = new Grid();
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition());
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var picture = new Border { Width = 38, Height = 38, CornerRadius = new CornerRadius(10), Background = ToolUi.SurfaceHi, Margin = new Thickness(0, 0, 10, 0), Child = Glyph(KindGlyph(name), 17, ToolUi.AccentHi) };
+        if (here && TransferProtocol.MimeOf(name) is var mime && (mime.StartsWith("image/") || mime.StartsWith("video/"))) _ = ThumbnailAsync(picture, file.Path);
+        g.Children.Add(picture);
+        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        text.Children.Add(new TextBlock { Text = name, Foreground = ToolUi.Text, FontSize = 12.5, TextTrimming = TextTrimming.CharacterEllipsis });
+        text.Children.Add(new TextBlock
+        {
+            Text = here ? $"{TransferProtocol.Size(file.Size)}  ·  {file.From}  ·  {Ago(DateTime.UtcNow - file.AtUtc)}" : "جابه‌جا یا حذف شده است",
+            Foreground = ToolUi.Muted, FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis
+        });
+        Grid.SetColumn(text, 1);
+        g.Children.Add(text);
+        var row = new Border { Child = g, Padding = new Thickness(8, 6, 6, 6), CornerRadius = new CornerRadius(12), Background = Brushes.Transparent, Opacity = here ? 1 : 0.55, ToolTip = file.Path };
+        if (!here) return row;
+
+        var tools = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
+        tools.Children.Add(IconButton("\uE8C8", "کپی «" + name + "» برای چسباندن", () => Toast(ShellActions.TrySetClipboardFiles([file.Path]) ? "کپی شد؛ با Ctrl+V بچسبانید" : "کپی نشد؛ دوباره بزنید")));
+        tools.Children.Add(IconButton("\uE838", "نمایش «" + name + "» در پوشه", () => ShellActions.RevealInExplorer(file.Path)));
+        Grid.SetColumn(tools, 2);
+        g.Children.Add(tools);
+        row.Cursor = Cursors.Hand;
+        row.ToolTip = "دوبار کلیک: باز کردن  ·  کشیدن: بردن به برنامهٔ دیگر\n" + file.Path;
+        row.MouseEnter += (_, _) => row.Background = GlassHi;
+        row.MouseLeave += (_, _) => row.Background = Brushes.Transparent;
+        Point? down = null;
+        row.MouseLeftButtonDown += (_, e) =>
+        {
+            down = e.GetPosition(row);
+            if (e.ClickCount == 2) { down = null; OpenReceived(file.Path); }
+        };
+        row.MouseLeftButtonUp += (_, _) => down = null;
+        row.MouseMove += (_, e) =>
+        {
+            if (down is not { } from || e.LeftButton != MouseButtonState.Pressed) return;
+            var d = e.GetPosition(row) - from;
+            if (Math.Abs(d.X) < SystemParameters.MinimumHorizontalDragDistance && Math.Abs(d.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+            down = null;
+            _draggingOut = true;
+            try { DragDrop.DoDragDrop(row, new DataObject(DataFormats.FileDrop, new[] { file.Path }), DragDropEffects.Copy); }
+            catch (System.Runtime.InteropServices.COMException ex) { AppLog.Warn("Dragging a received file: " + ex.Message); }
+            finally { _draggingOut = false; }
+        };
+        return row;
+    }
+
+    bool _draggingOut; // a file from the list that is let go over this window is not a file to send
+
+    static async Task ThumbnailAsync(Border target, string path)
+    {
+        var image = await Task.Run(() => ShellThumbnailService.TryGetShellImage(path, 76, thumbnailOnly: true));
+        if (image != null) { target.Background = new ImageBrush(image) { Stretch = Stretch.UniformToFill }; target.Child = null; }
+    }
+
+    /// <summary>Opens a received file; a program is only shown in its folder.</summary>
+    void OpenReceived(string path)
+    {
+        if (ReceiveHistory.SafeToOpen(path)) { ShellActions.OpenPath(path); return; }
+        ShellActions.RevealInExplorer(path);
+        Toast("این فایل می‌تواند برنامه اجرا کند؛ اگر به فرستنده مطمئن هستید از پوشه بازش کنید");
+    }
+
+    internal static string Ago(TimeSpan t) =>
+        t.TotalMinutes < 1 ? "همین حالا" :
+        t.TotalHours < 1 ? TransferProtocol.Fa((long)t.TotalMinutes) + " دقیقه پیش" :
+        t.TotalDays < 1 ? TransferProtocol.Fa((long)t.TotalHours) + " ساعت پیش" :
+        TransferProtocol.Fa((long)t.TotalDays) + " روز پیش";
+
+    static Button IconButton(string glyph, string name, Action click)
+    {
+        var b = Ghost("", (_, _) => click());
+        b.Content = Glyph(glyph, 13, ToolUi.Text);
+        b.Padding = new Thickness(8, 6, 8, 6);
+        b.Margin = new Thickness(4, 0, 0, 0);
+        b.ToolTip = name;
+        System.Windows.Automation.AutomationProperties.SetName(b, name);
+        return b;
+    }
+
+    void RenderShortcutHint() => _shortcutHint.Text = TransferShortcut.Text is { } keys
+        ? $"از هر جای ویندوز با {FileKinds.Ltr(keys)} همین صفحه باز می‌شود"
+        : "برای باز کردن سریع این صفحه، از «تنظیمات» میانبر بگذارید";
 
     // ================================================================== send page
 
@@ -681,18 +842,31 @@ internal sealed class PhoneWindow : Window
         try
         {
             if (Clipboard.ContainsFileDropList()) AddPaths(Clipboard.GetFileDropList().Cast<string>());
+            else if (Clipboard.ContainsImage() && Clipboard.GetImage() is { } picture)
+            {
+                var file = System.IO.Path.Combine(SendFolder(), $"clipboard_{DateTime.Now:yyyyMMdd_HHmmss_fff}.png");
+                var png = new PngBitmapEncoder();
+                png.Frames.Add(BitmapFrame.Create(picture));
+                using (var output = File.Create(file)) png.Save(output);
+                AddPaths([file]);
+            }
             else if (Clipboard.ContainsText()) AddTextEntry(Clipboard.GetText());
+            else Toast("در کلیپ‌بورد فایل، عکس یا متنی نیست");
         }
-        catch (System.Runtime.InteropServices.COMException) { }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            AppLog.Warn("Clipboard for sending: " + ex.Message);
+            Toast("کلیپ‌بورد خوانده نشد؛ دوباره کپی کنید");
+        }
     }
+
+    static string SendFolder() => Directory.CreateDirectory(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "Negarkhaneh", "send")).FullName;
 
     void AddTextEntry(string text)
     {
         if (string.IsNullOrWhiteSpace(text)) return;
         StartNewSelectionAfterSending();
-        var dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "Negarkhaneh", "send");
-        Directory.CreateDirectory(dir);
-        var file = System.IO.Path.Combine(dir, Guid.NewGuid().ToString("N")[..8] + ".txt");
+        var file = System.IO.Path.Combine(SendFolder(), Guid.NewGuid().ToString("N")[..8] + ".txt");
         File.WriteAllText(file, text);
         _selection.Add(new SendEntry(file, "message.txt", new FileInfo(file).Length, text));
         RenderSelection();
@@ -774,13 +948,20 @@ internal sealed class PhoneWindow : Window
         nameCard.Children.Add(nameRow);
         s.Children.Add(Card(nameCard)); s.Children.Add(Spacer(12));
 
+        RenderShortcut();
+        s.Children.Add(Card(_shortcut)); s.Children.Add(Spacer(12));
+
         var options = new StackPanel();
         options.Children.Add(CardTitle("\uE713", "رفتار"));
         var always = ToolUi.Check("همیشه برای گوشی‌ها قابل مشاهده باشد (حتی وقتی این پنجره بسته است)", TransferSettings.Current.AlwaysOn);
         always.Click += (_, _) => { TransferSettings.Update(t => t.AlwaysOn = always.IsChecked == true); TransferHub.ApplyBackgroundSetting(); };
         var open = ToolUi.Check("پس از دریافت، پوشه باز شود", TransferSettings.Current.OpenFolderWhenDone);
         open.Click += (_, _) => TransferSettings.Update(t => t.OpenFolderWhenDone = open.IsChecked == true);
-        options.Children.Add(always); options.Children.Add(open);
+        var copyDone = ToolUi.Check("پس از دریافت، فایل‌ها آمادهٔ چسباندن شوند (Ctrl+V)", TransferSettings.Current.CopyWhenDone);
+        copyDone.Click += (_, _) => TransferSettings.Update(t => t.CopyWhenDone = copyDone.IsChecked == true);
+        var sort = ToolUi.Check("عکس، فیلم، صدا و سند هر کدام در پوشهٔ خودش ذخیره شود (Images، Videos، …)", TransferSettings.Current.SortByKind);
+        sort.Click += (_, _) => TransferSettings.Update(t => t.SortByKind = sort.IsChecked == true);
+        options.Children.Add(always); options.Children.Add(sort); options.Children.Add(open); options.Children.Add(copyDone);
 
         // Optional receive PIN: other LocalSend/Negarkhaneh apps must enter it before a request reaches you.
         options.Children.Add(ToolUi.Label("رمز دریافت (PIN، اختیاری): اگر تعیین شود، دستگاه‌های دیگر پیش از ارسال باید آن را وارد کنند. صفحهٔ وب کد QR کلید جداگانهٔ خودش را دارد.", 12.5, ToolUi.Muted));
@@ -827,6 +1008,35 @@ internal sealed class PhoneWindow : Window
                 $"کشف خودکار: {(_node.MulticastListening ? "فعال" : "در دسترس نیست؛ از «جستجوی کامل» استفاده کنید")}";
         };
         return new ScrollViewer { Content = s, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden };
+    }
+
+    void RenderShortcut()
+    {
+        _shortcut.Children.Clear();
+        _shortcut.Children.Add(CardTitle("\uE765", "میانبر دریافت"));
+        _shortcut.Children.Add(ToolUi.Label("از هر برنامه‌ای این کلیدها را بزنید تا صفحهٔ دریافت جلو بیاید؛ فشار دوباره آن را کنار می‌گذارد. برای عوض کردن، روی کادر کلیک کنید و ترکیب تازه را فشار دهید.", 12.5, ToolUi.Muted));
+        var state = ToolUi.Label("", 12, ToolUi.Muted);
+        void ShowState(HotkeyResult r)
+        {
+            (state.Text, state.Foreground) = r switch
+            {
+                HotkeyResult.Ok => ("✓ فعال است", ToolUi.Success),
+                HotkeyResult.Disabled => ("میانبر خاموش است", ToolUi.Muted),
+                HotkeyResult.ConflictInternal => ("⚠ " + TransferShortcut.Status?.Detail + "؛ ترکیب دیگری بگذارید", ToolUi.Gold),
+                _ => ("⚠ برنامهٔ دیگری این ترکیب را گرفته است؛ ترکیب دیگری بگذارید", ToolUi.Gold)
+            };
+        }
+        var t = TransferSettings.Current;
+        var editor = (FrameworkElement)Desktop.DesktopStudioView.ShortcutEditor(t.HotkeyModifiers, t.HotkeyKey, TransferShortcut.Id, (m, k) => ShowState(TransferShortcut.Set(m, k)));
+        editor.IsKeyboardFocusWithinChanged += (_, _) => TransferShortcut.Choosing = editor.IsKeyboardFocusWithin;
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0) };
+        row.Children.Add(editor);
+        row.Children.Add(Ghost("پیش‌فرض", (_, _) => { TransferShortcut.Set(TransferShortcut.DefaultModifiers, TransferShortcut.DefaultKey); RenderShortcut(); }).Also(b => { b.Margin = new Thickness(8, 0, 0, 0); b.VerticalAlignment = VerticalAlignment.Top; }));
+        row.Children.Add(Ghost("بدون میانبر", (_, _) => { TransferShortcut.Set(0, 0); RenderShortcut(); }).Also(b => { b.Margin = new Thickness(6, 0, 0, 0); b.VerticalAlignment = VerticalAlignment.Top; }));
+        _shortcut.Children.Add(row);
+        state.Margin = new Thickness(0, 4, 0, 0);
+        _shortcut.Children.Add(state);
+        if (TransferShortcut.Status is { } status) ShowState(status.Result);
     }
 
     void RenderTrusted()
@@ -1033,6 +1243,7 @@ internal sealed class PhoneWindow : Window
         var detail = ToolUi.Label("", 12.5, ToolUi.Muted);
         detail.Margin = new Thickness(0, 8, 0, 0);
         s.Children.Add(detail);
+        var copied = ToolUi.Label("", 12, ToolUi.AccentHi);
 
         var rows = new StackPanel();
         var bars = new List<(TransferItem Item, Border Fill, Grid Track, TextBlock State)>();
@@ -1067,9 +1278,16 @@ internal sealed class PhoneWindow : Window
             var rest = last.Entries.Where((_, i) => session.Items[i].State != TransferState.Done).ToList();
             await SendTo(peer, only: rest.Count > 0 ? rest : last.Entries);
         });
-        close.Visibility = reveal.Visibility = retry.Visibility = Visibility.Collapsed;
-        buttons.Children.Add(close); buttons.Children.Add(reveal); buttons.Children.Add(retry); buttons.Children.Add(cancel);
+        string[] Arrived() => session.Items.Where(i => i.State == TransferState.Done && i.Path != null).Select(i => i.Path!).ToArray();
+        var openOne = ToolUi.Button("باز کردن", false, (_, _) => { if (Arrived() is [var only]) OpenReceived(only); });
+        var copyAll = ToolUi.Button("کپی", false, (_, _) => copied!.Text = ShellActions.TrySetClipboardFiles(Arrived()) ? "کپی شد؛ با Ctrl+V بچسبانید" : "کپی نشد؛ دوباره بزنید");
+        copyAll.ToolTip = "فایل‌ها آمادهٔ چسباندن در پوشه، پیام‌رسان یا ایمیل می‌شوند";
+        openOne.MinWidth = copyAll.MinWidth = 74;
+        close.Visibility = reveal.Visibility = retry.Visibility = openOne.Visibility = copyAll.Visibility = Visibility.Collapsed;
+        buttons.Children.Add(close); buttons.Children.Add(openOne); buttons.Children.Add(reveal); buttons.Children.Add(copyAll); buttons.Children.Add(retry); buttons.Children.Add(cancel);
         s.Children.Add(buttons);
+        copied.Margin = new Thickness(0, 8, 0, 0);
+        s.Children.Add(copied);
         ShowOverlay(s, 520);
 
         bool finishedShown = false;
@@ -1101,7 +1319,9 @@ internal sealed class PhoneWindow : Window
                 fill.Background = good ? ToolUi.Success : ToolUi.Danger;
                 cancel.Visibility = Visibility.Collapsed;
                 close.Visibility = Visibility.Visible;
-                reveal.Visibility = session.Incoming && session.Items.Any(i => i.State == TransferState.Done) ? Visibility.Visible : Visibility.Collapsed;
+                int arrived = session.Incoming ? Arrived().Length : 0;
+                reveal.Visibility = copyAll.Visibility = arrived > 0 ? Visibility.Visible : Visibility.Collapsed;
+                openOne.Visibility = arrived == 1 ? Visibility.Visible : Visibility.Collapsed;
                 retry.Visibility = !good && !session.Incoming && peer != null ? Visibility.Visible : Visibility.Collapsed;
             }
         };
@@ -1131,8 +1351,14 @@ internal sealed class PhoneWindow : Window
     internal const string AndroidAppUrl = "https://github.com/seyedebrahim0211-oss/Shamsa/releases/latest/download/Negarkhaneh-Android.apk";
 
     /// <summary>Download code for the Android companion, and the short code the user compares when the phone connects.</summary>
-    void ShowAndroidApp()
+    async Task ShowAndroidAppAsync()
     {
+        if (await MissingOnServerAsync(AndroidAppUrl))
+        {
+            if (!_closed) Toast("نسخهٔ اندروید هنوز منتشر نشده است؛ فعلاً LocalSend یا کد QR مرورگر را استفاده کنید");
+            return;
+        }
+        if (_closed) return;
         var s = new StackPanel();
         s.Children.Add(CardTitle("\uE8EA", "اپ نگارخانه برای اندروید"));
         s.Children.Add(ToolUi.Label("والپیپر، کم‌حجم کردن، تبدیل فرمت و پاک‌سازی حافظه روی خود گوشی؛ وصل به همین برنامه. کد را با دوربین گوشی اسکن و فایل را نصب کنید (اندروید ۱۰ به بالا).", 12.5, ToolUi.Muted));
@@ -1150,6 +1376,19 @@ internal sealed class PhoneWindow : Window
         buttons.Children.Add(ToolUi.Button("بستن", true, (_, _) => HideOverlay()));
         s.Children.Add(buttons);
         ShowOverlay(s, 430);
+    }
+
+    /// <summary>True only when the server says the file does not exist; without internet nothing is known.</summary>
+    static async Task<bool> MissingOnServerAsync(string url)
+    {
+        try
+        {
+            using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(6) };
+            using var request = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Head, url);
+            using var response = await http.SendAsync(request);
+            return response.StatusCode == HttpStatusCode.NotFound;
+        }
+        catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or TaskCanceledException) { return false; }
     }
 
     void ShowQr(IPAddress? host = null)

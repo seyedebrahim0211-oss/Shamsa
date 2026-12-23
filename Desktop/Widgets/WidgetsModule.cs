@@ -117,13 +117,13 @@ public sealed class WidgetsModule : IDesktopModule
             frame.Width = w; frame.Height = h; frame.Margin = new Thickness(8);
             canvas.Children.Add(frame);
         }
-        return new Window
+        return Views.RtlWindow.Use(new Window
         {
-            Title = "پیش‌نمایش ویجت‌ها", Width = 1000, Height = 760, FlowDirection = FlowDirection.RightToLeft,
+            Title = "پیش‌نمایش ویجت‌ها", Width = 1000, Height = 760,
             Background = new LinearGradientBrush(Color.FromRgb(0x1E, 0x3A, 0x8A), Color.FromRgb(0x0F, 0x76, 0x6E), 35),
             Content = new ScrollViewer { Content = canvas, VerticalScrollBarVisibility = ScrollBarVisibility.Auto },
             FontFamily = DesktopTheme.Font
-        };
+        });
     }
 }
 

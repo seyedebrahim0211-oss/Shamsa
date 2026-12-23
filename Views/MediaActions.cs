@@ -15,7 +15,7 @@ internal static class MediaActions
     public static bool NeedsPrompt(string action, IReadOnlyList<string> files)
     {
         var (verb, _) = ConverterService.ParseAction(action);
-        return verb is "pdflock" or "pdfunlock" or "pdfextract" or "trim"
+        return verb is "pdflock" or "pdfunlock" or "pdfextract" or "trim" or "cover" or "autosub"
                || (verb == "watermark" && !IsWatermarkConfigured)
                || (ConverterService.ActionNeedsFfmpeg(files, action) && !FfmpegManager.IsAvailable());
     }
@@ -25,6 +25,20 @@ internal static class MediaActions
     {
         var (verb, _) = ConverterService.ParseAction(action);
         string label = ConverterService.ActionLabel(action);
+
+        if (verb == "cover")
+        {
+            if (files.FirstOrDefault(f => File.Exists(f) && ConverterService.IsSupported(f, "cover")) is not { } video) { Notifier.Show("برای کاور، یک فایل ویدیو انتخاب کنید."); return null; }
+            if (FfmpegSetupWindow.EnsureAvailable("برای گذاشتن کاور روی ویدیو موتور FFmpeg لازم است.")) VideoCoverWindow.Open(video);
+            return null;
+        }
+
+        if (verb == "autosub")
+        {
+            if (files.FirstOrDefault(f => File.Exists(f) && ConverterService.IsSupported(f, "autosub")) is not { } film) { Notifier.Show("برای زیرنویس، یک فایل ویدیو انتخاب کنید."); return null; }
+            if (FfmpegSetupWindow.EnsureAvailable("برای زیرنویس خودکار موتور FFmpeg لازم است.")) AutoSubtitleWindow.Open(film);
+            return null;
+        }
 
         if (verb == "trim")
         {

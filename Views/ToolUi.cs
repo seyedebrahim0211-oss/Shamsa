@@ -29,12 +29,12 @@ internal static class ToolUi
         return b;
     }
 
-    /// <summary>Applies the shared dark look: RTL, Vazirmatn, dark caption bar.</summary>
+    /// <summary>Applies the shared dark look: RTL content, Vazirmatn, dark caption bar.</summary>
     public static void Style(Window w)
     {
         w.Background = Bg;
         w.Foreground = Text;
-        w.FlowDirection = FlowDirection.RightToLeft;
+        RtlWindow.Use(w);
         if (Application.Current?.TryFindResource("UiFont") is FontFamily font) w.FontFamily = font;
         w.FontSize = 13;
         TextOptions.SetTextFormattingMode(w, TextFormattingMode.Display);

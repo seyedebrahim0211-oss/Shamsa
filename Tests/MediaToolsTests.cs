@@ -72,7 +72,7 @@ public class MediaToolsTests : IDisposable
         Assert.Contains("normalize", actions);
         Assert.DoesNotContain("gif", actions);
         Assert.DoesNotContain("mp3", Actions(DonutMenuCatalog.Submenu("convert", files)!));
-        Assert.Equal(5, DonutMenuCatalog.Submenu("compress", files)!.Items.Count);
+        Assert.Equal(6, DonutMenuCatalog.Submenu("compress", files)!.Items.Count); // with Eitaa
     }
 
     [Fact]

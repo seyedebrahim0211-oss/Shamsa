@@ -199,6 +199,10 @@ public class QuickRingTests
             // The transfer window, built but never shown: no service is started.
             TransferSettings.Reload();
             TransferSettings.Trust(new string('c', 64), "گوشی من");
+            string arrived = Path.Combine(temp, "IMG_2041 سفر.png");
+            using (var fs = File.Create(arrived)) { var png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(sharp)); png.Save(fs); }
+            ReceiveHistory.Add(new TransferSession { Incoming = true, PeerAlias = "گوشی من", Items = new[] { ("IMG_2041 سفر.png", 3L << 20), ("clip.mp4", 90L << 20), ("پاک‌شده.pdf", 400_000L) }
+                .Select(f => new TransferItem { Id = f.Item1, Name = f.Item1, Size = f.Item2, Path = Path.Combine(temp, f.Item1), State = TransferState.Done }).ToList() });
             var phone = (Window)Activator.CreateInstance(typeof(PhoneWindow), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance, null, new object[] { new[] { file } }, null)!;
             var body = UiHost.TakeContent(phone)!;
             body.FlowDirection = FlowDirection.RightToLeft;

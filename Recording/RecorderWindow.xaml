@@ -9,9 +9,8 @@
         Foreground="{DynamicResource TextBrush}"
         FontFamily="{StaticResource UiFont}"
         FontSize="12.5"
-        FlowDirection="RightToLeft"
         TextOptions.TextFormattingMode="Display">
-    <Grid Margin="14">
+    <Grid Margin="14" FlowDirection="RightToLeft">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>

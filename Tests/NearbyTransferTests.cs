@@ -202,6 +202,31 @@ public class NearbyTransferTests
         Assert.Equal(TransferState.Done, node.Receiver.Active?.State);
     }
 
+    [Fact]
+    public async Task LooseFilesAreSortedAndASentFolderStaysWhole()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "negar-transfer-" + Guid.NewGuid().ToString("N")[..8]);
+        TransferNode.BindAddress = IPAddress.Loopback;
+        await using var node = new TransferNode(47571, 47572, TransferNode.Identity.Create());
+        await node.StartAsync();
+        node.Receiver.Approve = (_, _) => Task.FromResult<string?>(dir);
+        node.Receiver.SubfolderFor = name => SmartOrganizerService.CategoryFolders[FileKinds.FromExtension(Path.GetExtension(name))];
+        using var http = Client();
+        const string api = "https://127.0.0.1:47571/api/localsend/v2";
+        string[] names = ["عکس.jpg", "b.mp4", "سفر/c.jpg"];
+        var prep = await http.PostAsJsonAsync(api + "/prepare-upload", new PrepareUploadRequest
+        {
+            Info = new DeviceInfo { Alias = "Phone", DeviceType = "mobile", Fingerprint = "fp", Port = 1, Protocol = "https" },
+            Files = names.Select((n, i) => new FileDto { Id = "f" + i, FileName = n, Size = 3 }).ToDictionary(f => f.Id)
+        });
+        var answer = (await prep.Content.ReadFromJsonAsync<PrepareUploadResponse>())!;
+        foreach (var (id, token) in answer.Files)
+            Assert.True((await http.PostAsync($"{api}/upload?sessionId={answer.SessionId}&fileId={id}&token={token}", new ByteArrayContent([1, 2, 3]))).IsSuccessStatusCode);
+        Assert.Equal(new[] { @"Images\عکس.jpg", @"Videos\b.mp4", @"سفر\c.jpg" }.Order(),
+            Directory.GetFiles(dir, "*", SearchOption.AllDirectories).Select(f => Path.GetRelativePath(dir, f)).Order());
+        Directory.Delete(dir, true);
+    }
+
     // ---- who is sending
 
     private static HttpClient Client(System.Security.Cryptography.X509Certificates.X509Certificate2? own = null) => new(new SocketsHttpHandler

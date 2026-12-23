@@ -77,6 +77,7 @@ public static class DonutMenuCatalog
     private static readonly DonutItem Crop = new("⬚", "کادر", "crop", "برش کادر به ۹:۱۶، ۴:۵، ۱:۱ یا ۱۶:۹", "crop");
     private static readonly DonutItem Speed = new("⏩", "سرعت", "speed", "آهسته یا تند کردن (صدا هم‌زمان تنظیم می‌شود)", "speed");
     private static readonly DonutItem Watermark = new("©", "واترمارک", "watermark", "افزودن لوگو یا متن (از تنظیمات ابزارهای رسانه)");
+    private static readonly DonutItem Cover = new("🎬", "کاور", "cover", "کاور ویدیو از فریم‌های خودش یا عکس دیگر (فقط یک فایل)");
     private static readonly DonutItem Join = new("🔗", "چسباندن", "join", "چسباندن ویدیوها به ترتیب نام");
     private static readonly DonutItem Ocr = new("🔤", "متن", "ocr", "استخراج متن فارسی و انگلیسی (OCR ویندوز، بدون اینترنت)");
     private static readonly DonutItem PdfPages = new("📑", "صفحات", "pdfpages", "جدا کردن، چرخش، انتخاب صفحه‌ها و رمز", "pdfpages");
@@ -147,7 +148,7 @@ public static class DonutMenuCatalog
         {
             DonutSelection.Video => new[]
             {
-                Join, Crop, Speed, Watermark,
+                Join, Cover, Crop, Speed, Watermark,
                 new DonutItem("🔇", "بی‌صدا", "mute", "حذف صدای ویدیو (بدون افت کیفیت)"),
                 new DonutItem("⟳", "چرخش", "rotate", "چرخش ۹۰ درجه در جهت ساعت"),
                 Shelf, CopyPath, Zip
@@ -191,6 +192,9 @@ public static class DonutMenuCatalog
                 items = new[]
                 {
                     Preset("✈", "تلگرام", "compress:tg", "۷۲۰p با کیفیت خوب؛ عکس JPG تا ۱۲۸۰ پیکسل"),
+                    Preset("🟠", "ایتا", "compress:eitaa", "زیر ۲۰ مگابایت با بهترین کیفیت ممکن در همین حجم؛ ویدیو، صدا و عکس"),
+                    Preset("🎬", "ایتا + کاور", "cover", "انتخاب کاور و رساندن به زیر ۲۰ مگابایت در یک مرحله"),
+                    Preset("🔪", "قسمت‌قسمت", "split", "ویدیوی بلند را به قسمت‌های زیر ۲۰ مگابایت با کیفیت خوب تقسیم می‌کند"),
                     Preset("💬", "واتس‌اپ", "compress:wa", "ویدیو زیر ۱۶ مگابایت (سقف ارسال واتس‌اپ)"),
                     Preset("📱", "استوری", "compress:igstory", "عمودی ۹:۱۶ (۱۰۸۰×۱۹۲۰) برای استوری و ریلز؛ کادر از وسط بریده می‌شود"),
                     Preset("🖼", "پست ۴:۵", "compress:igpost", "پست عمودی اینستاگرام (۱۰۸۰×۱۳۵۰)"),
@@ -202,6 +206,7 @@ public static class DonutMenuCatalog
                 title = "زیرنویس";
                 items = new[]
                 {
+                    Preset("🎙", "خودکار", "autosub", "گفتار فارسی فیلم را می‌نویسد تا اصلاح کنید و رویش بگذارید (بدون اینترنت)"),
                     Preset("💬", "روی تصویر", "subburn:std", "زیرنویس روی خود تصویر (برای اینستاگرام و تلگرام)"),
                     Preset("🔠", "درشت", "subburn:big", "روی تصویر با قلم درشت‌تر"),
                     Preset("⬛", "با کادر", "subburn:box", "روی تصویر با کادر نیمه‌شفاف تیره (خوانا روی هر صحنه)"),
@@ -329,6 +334,7 @@ public static class DonutMenuCatalog
                 Preset("📱", "720p", "compress:v720", "حداکثر ۱۲۸۰ پیکسل، مناسب پیام‌رسان‌ها"),
                 Preset("🪶", "480p", "compress:v480", "حداکثر ۸۵۴ پیکسل، بسیار سبک"),
                 Preset("⚡", "H.265", "compress:hevc", "هم‌کیفیت با حجم تقریباً نصف (پخش روی دستگاه‌های جدید)"),
+                Preset("🟠", "ایتا", "compress:eitaa", "زیر ۲۰ مگابایت با بهترین کیفیت ممکن در همین حجم"),
                 Preset("🎯", "≤ ۲۵MB", "compress:mb25", "حجم نهایی حداکثر ۲۵ مگابایت"),
                 Preset("🎯", "≤ ۱۰MB", "compress:mb10", "حجم نهایی حداکثر ۱۰ مگابایت")
             },
@@ -346,6 +352,7 @@ public static class DonutMenuCatalog
             {
                 Preset("✨", "هوشمند", "compress:smart", "بر اساس تنظیمات کم‌حجم‌سازی شما"),
                 Preset("🎵", "MP3 128", "compress:a128", "کیفیت خوب موسیقی"),
+                Preset("🟠", "ایتا", "compress:eitaa", "MP3 زیر ۲۰ مگابایت؛ هرچه فایل کوتاه‌تر، کیفیت بالاتر"),
                 Preset("🎙", "MP3 64", "compress:a64", "مناسب گفتار و پادکست"),
                 Preset("🍏", "M4A 96", "compress:aac96", "AAC، هم‌کیفیت با حجم کمتر"),
                 Preset("🪶", "OPUS 48", "compress:opus48", "کمترین حجم با کیفیت قابل قبول")
@@ -359,6 +366,7 @@ public static class DonutMenuCatalog
             DonutSelection.MixedMedia => new[]
             {
                 Preset("✨", "هوشمند", "compress:smart", "هر فایل به روش مناسب خودش"),
+                Preset("🟠", "ایتا", "compress:eitaa", "هر ویدیو و صدا زیر ۲۰ مگابایت"),
                 Preset("💎", "کیفیت بالا", "compress:high", "کاهش ملایم حجم"),
                 Preset("⚖", "متعادل", "compress:balanced", "پیشنهادی"),
                 Preset("🪶", "حداکثر", "compress:max", "کمترین حجم")
@@ -436,7 +444,7 @@ public static class DonutMenuCatalog
             {
                 "compress" or "compress-more" => true,
                 "share" => files.Any(f => File.Exists(f) && FileKinds.FromExtension(Path.GetExtension(f)) is FileKind.Video or FileKind.Image),
-                "subtitle" => ConverterService.IsApplicable(files, "subburn"),
+                "subtitle" => ConverterService.IsApplicable(files, "subburn") || ConverterService.IsApplicable(files, "autosub"),
                 "crop" => ConverterService.IsApplicable(files, "crop:916"),
                 "speed" => ConverterService.IsApplicable(files, "speed:2"),
                 "pdfpages" => files.Any(f => File.Exists(f) && DocumentTools.IsPdf(f)),
