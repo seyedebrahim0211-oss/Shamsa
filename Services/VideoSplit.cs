@@ -51,7 +51,8 @@ public static class VideoSplit
     ];
 
     /// <summary>Writes the parts into <paramref name="folder"/>, which is removed again when anything goes wrong.</summary>
-    internal static async Task<(bool Ok, string Error)> RunAsync(string ffmpeg, string file, string folder, Action<double> report, CancellationToken ct)
+    /// <param name="worth">Size the original had, when <paramref name="file"/> is a larger lossless-like copy of it; 0 = the file itself.</param>
+    internal static async Task<(bool Ok, string Error)> RunAsync(string ffmpeg, string file, string folder, Action<double> report, CancellationToken ct, long worth = 0)
     {
         var streams = await FfmpegProbe.ProbeAsync(ffmpeg, file, ct);
         long bytes = new FileInfo(file).Length;
@@ -63,7 +64,9 @@ public static class VideoSplit
         try
         {
             Directory.CreateDirectory(folder);
-            var plan = PlanFor(streams, bytes, seconds);
+            bool copy = worth > 0 && worth < bytes;
+            var plan = PlanFor(streams, copy ? worth : bytes, seconds);
+            if (copy) plan = plan with { Copy = false };
             if (plan.Copy)
             {
                 // The cut falls on the next key picture, so parts differ in size: try a few more when one is too big.

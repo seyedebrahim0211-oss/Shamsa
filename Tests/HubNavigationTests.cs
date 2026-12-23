@@ -38,7 +38,7 @@ public class HubNavigationTests
                 try
                 {
                     string[] pages = { "home", "files.preview", "files.donut", "files.organize", "files.rename", "files.duplicates",
-                        "files.convert", "capture.recorder", "folders.studio", "personalize", "settings", "help" };
+                        "files.convert", "files.flows", "capture.recorder", "folders.studio", "personalize", "settings", "help" };
                     foreach (string id in pages.Concat(DesktopStudioView.Pages.Select(p => "desktop." + p.Id)))
                     {
                         hub.Navigate(id);

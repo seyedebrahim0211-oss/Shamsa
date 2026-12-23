@@ -215,6 +215,13 @@ public sealed class MainHubWindow : Window
 
         Add(new HubPage
         {
+            Id = "files.flows", Group = "files", Glyph = "\uE8FD", Title = "دستور کار خودکار",
+            Subtitle = "چند کار را یک بار انتخاب کنید؛ بعد با یک کلیک یا با انداختن فایل در یک پوشه، همه پشت سر هم انجام می‌شود.",
+            Keywords = "workflow automation batch watch folder flow دستور کار خودکار زنجیره پوشه ایتا کاور زیرنویس واترمارک",
+            Scroll = true, Factory = WorkflowPage.CreateHosted
+        });
+        Add(new HubPage
+        {
             Id = "files.media", Group = "files", Glyph = "\uE91B", Title = "واترمارک و ابزارهای رسانه",
             Subtitle = "طراحی واترمارک با پیش‌نمایش زنده و جابه‌جایی با موس، پریست‌های کم‌حجم‌سازی و ظاهر زیرنویس.",
             Keywords = "watermark logo preset subtitle media واترمارک لوگو پریست زیرنویس رسانه",
@@ -988,6 +995,7 @@ public sealed class MainHubWindow : Window
         quick.Children.Add(ActionButton("اسکرین‌شات", "\uE722", () => RecorderFeature.TakeScreenshot(), "AccentButton"));
         quick.Children.Add(ActionButton("ارسال به گوشی", "\uE8EA", PhoneWindow.Pick));
         quick.Children.Add(ActionButton("دریافت از گوشی", "\uE896", PhoneWindow.Receive));
+        quick.Children.Add(ActionButton("دستور کار خودکار", "\uE8FD", () => Navigate("files.flows")));
         quick.Children.Add(ActionButton("کاور ویدیو", "\uE8B2", VideoCoverWindow.Pick));
         quick.Children.Add(ActionButton("زیرنویس خودکار", "\uE720", AutoSubtitleWindow.Pick));
         quick.Children.Add(ActionButton("واترمارک", "\uE91B", () => Navigate("files.media")));

@@ -12,7 +12,7 @@ public static class ExplorerMenu
 {
     private const string VerbName = "Negarkhaneh";
     private const string Marker = "NegarMenuVersion";
-    private const int MenuVersion = 2;
+    private const int MenuVersion = 3;
 
     public sealed record Entry(string Id, string Text, string Arguments);
 
@@ -29,6 +29,7 @@ public static class ExplorerMenu
             {
                 new("01trim", "✂ برش ویدیو…", "--trim \"%1\""),
                 new("02compress", "🗜 کم‌حجم (هوشمند)", "--action compress:smart \"%1\""),
+                new("02flow", "⚙ دستور کار خودکار…", "--action flow \"%1\""),
                 new("03v720", "📱 کم‌حجم ۷۲۰p", "--action compress:v720 \"%1\""),
                 new("04eitaa", "🟠 آماده برای ایتا (زیر ۲۰ مگ)", "--action compress:eitaa \"%1\""),
                 new("04split", "🔪 تقسیم به قسمت‌های زیر ۲۰ مگ", "--action split \"%1\""),
@@ -47,6 +48,7 @@ public static class ExplorerMenu
             {
                 new("01trim", "✂ برش صدا…", "--trim \"%1\""),
                 new("02compress", "🗜 کم‌حجم (هوشمند)", "--action compress:smart \"%1\""),
+                new("02flow", "⚙ دستور کار خودکار…", "--action flow \"%1\""),
                 new("03mp3", "🎵 تبدیل به MP3", "--action mp3 \"%1\""),
                 new("04m4a", "🍏 تبدیل به M4A", "--action m4a \"%1\""),
                 new("05norm", "🔊 یکسان‌سازی بلندی صدا", "--action normalize \"%1\""),
@@ -56,6 +58,7 @@ public static class ExplorerMenu
             return new Entry[]
             {
                 new("01compress", "🗜 کم‌حجم (هوشمند)", "--action compress:smart \"%1\""),
+                new("01flow", "⚙ دستور کار خودکار…", "--action flow \"%1\""),
                 new("02webp", "🌐 تبدیل به WEBP", "--action webp \"%1\""),
                 new("03jpg", "📷 تبدیل به JPG", "--action jpg \"%1\""),
                 new("04png", "🖼 تبدیل به PNG", "--action png \"%1\""),

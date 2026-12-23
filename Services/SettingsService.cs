@@ -40,6 +40,22 @@ public sealed class CompressionSettings
     [System.Text.Json.Serialization.JsonIgnore]
     public bool LimitAudio { get; set; }
 
+    /// <summary>A step in the middle of a workflow: almost lossless and quick, a later step decides the quality. Never saved.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool Intermediate { get; set; }
+
+    /// <summary>Size of the original when the input is a larger working copy of it; 0 = the input itself. Never saved.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public long SourceBytes { get; set; }
+
+    /// <summary>Room below the size limit for something that is added afterwards (the cover); never saved.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public long ReserveBytes { get; set; }
+
+    /// <summary>The sound does not fit into the new container and has to be encoded; never saved.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool EncodeAudio { get; set; }
+
     /// <summary>Audio bitrate that keeps a sound file of this length below the limit, never above the chosen one.</summary>
     public int AudioKbpsFor(double seconds)
     {
@@ -155,6 +171,8 @@ public sealed class AppSettings
     public CompressionSettings Compression { get; set; } = new();
     /// <summary>User-made compression presets shown in the radial menu (compress:u.&lt;id&gt;).</summary>
     public List<CustomPreset> CustomPresets { get; set; } = new();
+    /// <summary>Several tools run as one. Null = the built-in ones.</summary>
+    public List<MediaWorkflow>? Workflows { get; set; }
     /// <summary>Use NVENC / Quick Sync / AMF when the GPU supports it (falls back to the CPU on any failure).</summary>
     public bool HardwareEncoding { get; set; } = true;
     /// <summary>Optional HTTPS mirror holding update.json and the release files (for networks where GitHub is slow or blocked).</summary>
@@ -268,6 +286,7 @@ public static class SettingsService
                     loaded.DonutOpacityPercent = Math.Clamp(loaded.DonutOpacityPercent, 20, 100);
                     if (loaded.QuickApps != null) loaded.QuickApps = Services.QuickApps.Clean(loaded.QuickApps);
                     if (loaded.ProgramRings != null) loaded.ProgramRings = Services.ProgramRings.Clean(loaded.ProgramRings);
+                    if (loaded.Workflows != null) loaded.Workflows = MediaWorkflows.Clean(loaded.Workflows);
                     loaded.UpdateMirrorUrl ??= string.Empty;
                     loaded.WatermarkText ??= string.Empty;
                     loaded.WatermarkImagePath ??= string.Empty;

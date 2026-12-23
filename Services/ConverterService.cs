@@ -83,6 +83,7 @@ public sealed class ConverterService
         ["cover"] = "کاور ویدیو",
         ["split"] = "تقسیم به قسمت‌های زیر ۲۰ مگابایت",
         ["autosub"] = "زیرنویس خودکار فارسی",
+        ["flow"] = "دستور کار",
         ["crop"] = "برش کادر",
         ["speed"] = "تغییر سرعت",
         ["join"] = "چسباندن ویدیوها",
@@ -205,6 +206,7 @@ public sealed class ConverterService
             "speed" => video || audio,
             "join" or "subburn" or "subsoft" or "cover" or "split" or "autosub" => video,
             "ocr" => (image && !isGif) || ext == ".pdf",
+            "flow" => ParseAction(action).Preset is { } id ? MediaWorkflows.Find(id)?.AppliesTo(file) == true : video || audio || image,
             _ => false
         };
     }
@@ -1227,6 +1229,8 @@ public sealed class ConverterService
 
         try
         {
+            if (verb == "flow")
+                return await WorkflowRunner.RunAsync(this, inputList, preset, progress, ct);
             if (verb == "zip")
                 return await CreateZipAsync(inputList, ct);
             if (verb == "zipeach")
@@ -1419,7 +1423,7 @@ public sealed class ConverterService
     }
 
     /// <summary>Everything a single file's processing may need besides the file itself.</summary>
-    private sealed record JobContext(IReadOnlyList<string> Inputs, int VideoCount, string? Secret);
+    internal sealed record JobContext(IReadOnlyList<string> Inputs, int VideoCount, string? Secret);
 
     private static readonly string[] NoFfmpegVerbs = { "zip", "zipeach", "pdf", "pdfmerge", "pdfimages", "pdfsplit", "pdfrotate", "pdfextract", "pdflock", "pdfunlock", "ocr", "shelf", "copypath" };
 
@@ -1443,7 +1447,7 @@ public sealed class ConverterService
         return ExpandInputs(items, action).Any(f => NeedsFfmpeg(verb, f));
     }
 
-    private async Task<(bool Ok, string Error)> ProcessOneAsync(string verb, string action, string file, string output,
+    internal async Task<(bool Ok, string Error)> ProcessOneAsync(string verb, string action, string file, string output,
         CompressionSettings opts, string? ffmpegPath, Action<double> report, JobContext context, CancellationToken ct)
     {
         switch (verb)
@@ -1518,6 +1522,7 @@ public sealed class ConverterService
     {
         if (verb == "split") return await VideoSplit.RunAsync(ffmpegPath, file, output, report, ct);
         var meta = MediaProbeService.GetMediaMeta(file);
+        if (opts.SourceBytes > 0) meta = meta with { SizeBytes = opts.SourceBytes };
 
         if (verb is "watermark" or "subburn" or "subsoft")
         {
@@ -1563,7 +1568,7 @@ public sealed class ConverterService
                     }
                     else args = BuildSubtitleArguments(file, output, Path.Combine(work, subName), burn: false, string.Empty);
                 }
-                return await RunFfmpegAsync(ffmpegPath, args, report, ct, streams.DurationSeconds, workingDir: work);
+                return await RunFfmpegAsync(ffmpegPath, Tune(args, opts), report, ct, streams.DurationSeconds, workingDir: work);
             }
             finally
             {
@@ -1589,10 +1594,12 @@ public sealed class ConverterService
         double expected = probed?.DurationSeconds ?? 0;
         if (verb == "speed" && meta.DurationSeconds > 0) expected = meta.DurationSeconds / SpeedOf(ParseAction(action).Preset);
         if (verb == "compress" && expected > 0 && meta.DurationSeconds <= 0) meta = meta with { DurationSeconds = expected };
-        var run = await EncodeAsync(ffmpegPath, BuildArguments(action, file, output, opts, meta, probed), report, ct, expected);
+        // Windows does not know the size of every kind of video.
+        if (verb == "compress" && probed is { Width: > 0, Height: > 0 } && meta.Width <= 0) meta = meta with { Width = probed.Width, Height = probed.Height };
+        var run = await EncodeAsync(ffmpegPath, Tune(BuildArguments(action, file, output, opts, meta, probed), opts), report, ct, expected);
 
         // "At most 10 MB" is a promise: when the encoder overshot, run again with exactly that much less.
-        long limit = opts.TargetVideoSizeMb * 1024L * 1024L;
+        long limit = opts.TargetVideoSizeMb * 1024L * 1024L - opts.ReserveBytes;
         var tighter = opts.Clone();
         for (int again = 0; again < 2 && run.Ok && verb == "compress" && FileKinds.IsVideo(file) && PlanVideo(tighter, meta, probed).VideoKbps > 0
             && File.Exists(output) && new FileInfo(output).Length is var size && size > limit; again++)
@@ -1602,6 +1609,24 @@ public sealed class ConverterService
             run = await EncodeAsync(ffmpegPath, BuildArguments(action, file, output, tighter, meta, probed), report, ct, expected);
         }
         return run;
+    }
+
+    /// <summary>Adjusts finished arguments for a step inside a workflow; anything else stays as it is.</summary>
+    internal static List<string> Tune(List<string> args, CompressionSettings opts)
+    {
+        void Set(string option, string value) { if (args.IndexOf(option) is >= 0 and var i && i + 1 < args.Count) args[i + 1] = value; }
+        if (opts.Intermediate)
+        {
+            Set("-crf", "14");
+            if (args.Contains("libx264")) Set("-preset", "veryfast");
+            foreach (var quality in new[] { "-cq", "-global_quality", "-qp_i", "-qp_p", "-qp_b" }) Set(quality, "16");
+        }
+        if (opts.EncodeAudio && args.IndexOf("-c:a") is >= 0 and var a && args[a + 1] == "copy")
+        {
+            args[a + 1] = "aac";
+            args.InsertRange(a + 2, ["-b:a", "192k"]);
+        }
+        return args;
     }
 
     private static async Task<ConversionResult> RunJoinAsync(List<string> files, string ffmpeg, CompressionSettings opts,
@@ -1786,6 +1811,7 @@ public sealed class ConverterService
     public static string ActionLabel(string action)
     {
         var (verb, preset) = ParseAction(action);
+        if (verb == "flow" && MediaWorkflows.Find(preset) is { } flow) return flow.Name;
         string label = ActionLabels.TryGetValue(verb, out var l) ? l : verb.ToUpperInvariant();
         if (preset != null && PresetLabels.TryGetValue(preset, out var p)) label += " — " + p;
         else if (preset != null && preset.StartsWith("u.", StringComparison.Ordinal) && FindCustomPreset(preset[2..]) is { } custom)

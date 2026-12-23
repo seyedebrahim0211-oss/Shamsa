@@ -1038,6 +1038,7 @@ public partial class DonutMenuWindow : Window
     {
         var (verb, preset) = ConverterService.ParseAction(action);
         if (verb == "compress") return "کم‌حجم‌سازی";
+        if (verb == "flow") return ConverterService.ActionLabel(action);
         if (preset != null && ConverterService.PresetLabels.TryGetValue(preset, out var p)) return p;
         return verb.Length <= 5 ? verb.ToUpperInvariant() : ConverterService.ActionLabel(verb);
     }

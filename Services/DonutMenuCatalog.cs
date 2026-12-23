@@ -78,6 +78,7 @@ public static class DonutMenuCatalog
     private static readonly DonutItem Speed = new("⏩", "سرعت", "speed", "آهسته یا تند کردن (صدا هم‌زمان تنظیم می‌شود)", "speed");
     private static readonly DonutItem Watermark = new("©", "واترمارک", "watermark", "افزودن لوگو یا متن (از تنظیمات ابزارهای رسانه)");
     private static readonly DonutItem Cover = new("🎬", "کاور", "cover", "کاور ویدیو از فریم‌های خودش یا عکس دیگر (فقط یک فایل)");
+    private static readonly DonutItem Flow = new("⚙", "دستور کار", "flow", "چند کار پشت سر هم با یک کلیک", "flow");
     private static readonly DonutItem Join = new("🔗", "چسباندن", "join", "چسباندن ویدیوها به ترتیب نام");
     private static readonly DonutItem Ocr = new("🔤", "متن", "ocr", "استخراج متن فارسی و انگلیسی (OCR ویندوز، بدون اینترنت)");
     private static readonly DonutItem PdfPages = new("📑", "صفحات", "pdfpages", "جدا کردن، چرخش، انتخاب صفحه‌ها و رمز", "pdfpages");
@@ -148,20 +149,20 @@ public static class DonutMenuCatalog
         {
             DonutSelection.Video => new[]
             {
-                Join, Cover, Crop, Speed, Watermark,
+                Flow, Join, Cover, Crop, Speed, Watermark,
                 new DonutItem("🔇", "بی‌صدا", "mute", "حذف صدای ویدیو (بدون افت کیفیت)"),
-                new DonutItem("⟳", "چرخش", "rotate", "چرخش ۹۰ درجه در جهت ساعت"),
                 Shelf, CopyPath, Zip
             },
             DonutSelection.Image => new[]
             {
-                Crop, Watermark,
+                Flow, Crop, Watermark,
                 new DonutItem("◐", "سیاه‌سفید", "gray", "تبدیل به سیاه و سفید"),
                 new DonutItem("🛡", "حذف EXIF", "strip", "پاک کردن اطلاعات دوربین و مکان (GPS) پیش از اشتراک"),
                 ZipEach, Shelf, CopyPath
             },
             DonutSelection.Pdf => new[] { ZipEach, Shelf, CopyPath },
-            DonutSelection.Audio => new[] { ZipEach, Shelf, CopyPath },
+            DonutSelection.Audio => new[] { Flow, ZipEach, Shelf, CopyPath },
+            DonutSelection.MixedMedia => new[] { Flow, ZipEach, Zip, Shelf, CopyPath },
             _ => new[] { ZipEach, Zip, Shelf, CopyPath }
         };
         var primary = Primary(files).Items.Select(i => i.Action).ToHashSet();
@@ -224,6 +225,14 @@ public static class DonutMenuCatalog
                     Preset("⬛", "۱:۱", "crop:11", "مربع"),
                     Preset("🖥", "۱۶:۹", "crop:169", "افقی برای یوتیوب و نمایشگر")
                 };
+                if (s == DonutSelection.Video) items = [.. items, new DonutItem("⟳", "چرخش", "rotate", "چرخش ۹۰ درجه در جهت ساعت")];
+                break;
+
+            case "flow":
+                title = "دستور کار";
+                items = MediaWorkflows.Current().Select(w => new DonutItem(w.Icon, w.Name, w.Action, string.Join(" ← ", w.Summary())))
+                    .Where(i => files.Count == 0 || ConverterService.IsApplicable(files, i.Action)).Take(MaxSlices - 1)
+                    .Append(new DonutItem("✏", "ساخت / ویرایش", "flow", "ساختن و تغییر دادن دستور کارها")).ToArray();
                 break;
 
             case "speed":
@@ -446,6 +455,7 @@ public static class DonutMenuCatalog
                 "share" => files.Any(f => File.Exists(f) && FileKinds.FromExtension(Path.GetExtension(f)) is FileKind.Video or FileKind.Image),
                 "subtitle" => ConverterService.IsApplicable(files, "subburn") || ConverterService.IsApplicable(files, "autosub"),
                 "crop" => ConverterService.IsApplicable(files, "crop:916"),
+                "flow" => ConverterService.IsApplicable(files, "flow"),
                 "speed" => ConverterService.IsApplicable(files, "speed:2"),
                 "pdfpages" => files.Any(f => File.Exists(f) && DocumentTools.IsPdf(f)),
                 "convert" => files.Any(f => File.Exists(f) && FileKinds.FromExtension(Path.GetExtension(f)) is FileKind.Video or FileKind.Image or FileKind.Audio),
