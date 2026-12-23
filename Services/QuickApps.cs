@@ -37,6 +37,7 @@ public static class QuickApps
         new() { Name = "از گوشی", Target = "negar:receive", Icon = "📥" },
         new() { Name = "کاور ویدیو", Target = "negar:cover", Icon = "🎬" },
         new() { Name = "زیرنویس خودکار", Target = "negar:autosub", Icon = "🎙" },
+        new() { Name = "دستور کار", Target = "negar:flow", Icon = "⚙" },
     };
 
     public static IReadOnlyList<QuickApp> Folders()
@@ -143,6 +144,7 @@ public static class QuickApps
                 case "negar:record": Views.MainHubWindow.Opener?.Invoke("capture.recorder"); return;
                 case "negar:phone": Views.PhoneWindow.Pick(); return;
                 case "negar:autosub": Views.AutoSubtitleWindow.Pick(); return;
+                case "negar:flow": Views.WorkflowPage.Open(); return;
                 case "negar:cover": Views.VideoCoverWindow.Pick(); return;
                 case "negar:receive": Views.PhoneWindow.Receive(); return;
                 case "negar:convert": Views.MainHubWindow.Opener?.Invoke("files.convert"); return;

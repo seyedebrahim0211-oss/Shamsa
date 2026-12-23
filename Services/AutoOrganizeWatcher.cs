@@ -112,7 +112,7 @@ public sealed class AutoOrganizeWatcher : IDisposable
         }
     }
 
-    private static bool CanOpenExclusively(string path)
+    internal static bool CanOpenExclusively(string path)
     {
         try
         {

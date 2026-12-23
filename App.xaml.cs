@@ -23,6 +23,7 @@ public partial class App : Application
     private readonly ExplorerHoverService _hoverService = new();
     private readonly ConverterService _converterService = new();
     private readonly AutoOrganizeWatcher _autoOrganizer = new();
+    private readonly WorkflowWatcher _workflowWatcher = new();
     private readonly GlobalHotkeyService _hotkeyService = new();
     private readonly StaWorker _hoverWorker = new("Shamsa.HoverSta");
     private bool _hotkeyPausedForRecording;
@@ -419,6 +420,7 @@ public partial class App : Application
             _autoOrganizer.Start(s.AutoOrganizeFolder);
         else
             _autoOrganizer.Stop();
+        _ = Task.Run(_workflowWatcher.Apply); // a folder on a sleeping drive must not hold up the window
 
         if (!_hotkeyPausedForRecording)
         {
@@ -480,6 +482,7 @@ public partial class App : Application
 
         var files = new Forms.ToolStripMenuItem("📁 فایل‌ها و رسانه");
         files.DropDownItems.Add("🔄 مبدل و کم‌حجم‌سازی", null, (_, _) => OpenHub("files.convert"));
+        files.DropDownItems.Add("⚙ دستور کار خودکار", null, (_, _) => OpenHub("files.flows"));
         files.DropDownItems.Add("💧 واترمارک و ابزارهای رسانه", null, (_, _) => OpenHub("files.media"));
         files.DropDownItems.Add("📋 صف کارهای رسانه", null, (_, _) => Views.JobQueueWindow.ShowQueue());
         files.DropDownItems.Add("🗂 مرتب‌سازی Downloads الان", null, (_, _) => OrganizeDownloadsNow());
@@ -933,6 +936,7 @@ public partial class App : Application
             _pollTimer?.Stop();
             _updateTimer?.Stop();
             _autoOrganizer.Dispose();
+            _workflowWatcher.Dispose();
             _hotkeyService.Dispose();
             _hoverWorker.Dispose();
 

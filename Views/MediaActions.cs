@@ -14,7 +14,8 @@ internal static class MediaActions
     /// <summary>True when starting this action will open a dialog first (the radial menu hides itself before that).</summary>
     public static bool NeedsPrompt(string action, IReadOnlyList<string> files)
     {
-        var (verb, _) = ConverterService.ParseAction(action);
+        var (verb, preset) = ConverterService.ParseAction(action);
+        if (verb == "flow" && (MediaWorkflows.Find(preset) is not { } flow || MediaWorkflows.Problem(flow, files) != null)) return true;
         return verb is "pdflock" or "pdfunlock" or "pdfextract" or "trim" or "cover" or "autosub"
                || (verb == "watermark" && !IsWatermarkConfigured)
                || (ConverterService.ActionNeedsFfmpeg(files, action) && !FfmpegManager.IsAvailable());
@@ -23,8 +24,20 @@ internal static class MediaActions
     /// <summary>Starts the action. Returns the queued job, or null when nothing was queued (cancelled, opened a window, not applicable).</summary>
     public static MediaJob? Start(string action, IReadOnlyList<string> files)
     {
-        var (verb, _) = ConverterService.ParseAction(action);
+        var (verb, preset) = ConverterService.ParseAction(action);
         string label = ConverterService.ActionLabel(action);
+
+        if (verb == "flow")
+        {
+            if (preset == null) { WorkflowPage.Open(files); return null; }
+            if (MediaWorkflows.Find(preset) is not { } flow) { Notifier.Show("این دستور کار پیدا نشد؛ شاید حذف شده باشد."); return null; }
+            if (MediaWorkflows.Problem(flow, files) is { } problem)
+            {
+                Notifier.Show($"«{flow.Name}»: {problem}");
+                WorkflowPage.Open(files, flow.Id);
+                return null;
+            }
+        }
 
         if (verb == "cover")
         {
