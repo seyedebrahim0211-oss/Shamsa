@@ -755,6 +755,7 @@ public sealed class MainHubWindow : Window
             ("Alt + Q داخل فتوشاپ، ورد…", "حلقهٔ ابزارهای همان برنامه؛ با Shift به برنامه‌های خودت می‌رود"),
             ("Ctrl + کشیدن فایل", "منوی دایره‌ای تبدیل سریع"),
             ("Ctrl + Alt + R / S", "شروع/توقف ضبط و اسکرین‌شات"),
+            (Services.Transfer.TransferShortcut.Text ?? "بدون میانبر", "دریافت فایل از گوشی؛ فشار دوباره پنجره را کنار می‌گذارد (تغییر: انتقال نزدیک ← تنظیمات)"),
             ("Ctrl + F (در همین پنجره)", "جستجوی همه بخش‌ها و تنظیمات"),
         })
         {
@@ -801,8 +802,8 @@ public sealed class MainHubWindow : Window
         int shown = 0;
         foreach (var (action, label) in new[]
         {
-            ("compress:smart", "کم‌حجم‌سازی هوشمند"), ("compress:tg", "کم‌حجم برای تلگرام"), ("mp4", "تبدیل به MP4"), ("mp3", "استخراج صدا (MP3)"),
-            ("jpg", "تبدیل به JPG"), ("webp", "تبدیل به WEBP"), ("watermark", "واترمارک"), ("pdf", "ساخت PDF از تصاویر"),
+            ("compress:smart", "کم‌حجم‌سازی هوشمند"), ("compress:tg", "کم‌حجم برای تلگرام"), ("compress:eitaa", "کم‌حجم برای ایتا (زیر ۲۰ مگابایت)"), ("mp4", "تبدیل به MP4"), ("mp3", "استخراج صدا (MP3)"),
+            ("jpg", "تبدیل به JPG"), ("webp", "تبدیل به WEBP"), ("cover", "کاور ویدیو…"), ("split", "تقسیم به قسمت‌های زیر ۲۰ مگابایت"), ("autosub", "زیرنویس خودکار فارسی…"), ("watermark", "واترمارک"), ("pdf", "ساخت PDF از تصاویر"),
             ("pdfmerge", "ادغام PDFها"), ("strip", "حذف اطلاعات مکان (EXIF)"), ("zip", "فشرده‌سازی ZIP")
         })
         {
@@ -948,7 +949,7 @@ public sealed class MainHubWindow : Window
         var phone = HubCardPanel(out var pb, "ارسال و دریافت با گوشی", "فقط در شبکهٔ خانگی یا کاری مطمئن استفاده کنید؛ ذخیرهٔ هر فایل دریافتی تأیید شما را می‌خواهد.");
         var row = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
         row.Children.Add(ActionButton("ارسال فایل به گوشی", "\uE8EA", PhoneWindow.Pick, "GoldButton"));
-        row.Children.Add(ActionButton("دریافت از گوشی", "\uE896", () => PhoneWindow.Open([])));
+        row.Children.Add(ActionButton("دریافت از گوشی", "\uE896", PhoneWindow.Receive));
         pb.Children.Add(row);
         phone.Margin = new Thickness(0, 0, 0, 12);
         stack.Children.Add(phone);
@@ -986,6 +987,9 @@ public sealed class MainHubWindow : Window
         var quick = new WrapPanel { Margin = new Thickness(0, 0, 0, 14) };
         quick.Children.Add(ActionButton("اسکرین‌شات", "\uE722", () => RecorderFeature.TakeScreenshot(), "AccentButton"));
         quick.Children.Add(ActionButton("ارسال به گوشی", "\uE8EA", PhoneWindow.Pick));
+        quick.Children.Add(ActionButton("دریافت از گوشی", "\uE896", PhoneWindow.Receive));
+        quick.Children.Add(ActionButton("کاور ویدیو", "\uE8B2", VideoCoverWindow.Pick));
+        quick.Children.Add(ActionButton("زیرنویس خودکار", "\uE720", AutoSubtitleWindow.Pick));
         quick.Children.Add(ActionButton("واترمارک", "\uE91B", () => Navigate("files.media")));
         quick.Children.Add(ActionButton("مرتب‌سازی Downloads", "\uE8CB", _actions.OrganizeDownloadsNow));
         quick.Children.Add(ActionButton("پنل سریع", "\uE945", QuickPanel.Open));

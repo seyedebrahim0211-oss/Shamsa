@@ -181,7 +181,8 @@ public static class FencesStudioPage
         var panel = new DockPanel { Margin = new Thickness(16) };
         var dialog = new Window { Title = "برنامه‌های گروه «" + group.Title + "»", Width = 450, Height = 530,
             WindowStartupLocation = WindowStartupLocation.CenterOwner, Owner = Application.Current.Windows.OfType<Window>().FirstOrDefault(w => w.IsActive),
-            Content = panel, FlowDirection = FlowDirection.RightToLeft, FontFamily = DesktopTheme.Font };
+            Content = panel, FontFamily = DesktopTheme.Font };
+        Views.RtlWindow.Use(dialog);
         dialog.SetResourceReference(Window.BackgroundProperty, "BgBrush");
         var buttons = new WrapPanel();
         buttons.Children.Add(StudioUi.Button("فایل یا برنامهٔ دیگر…", () =>

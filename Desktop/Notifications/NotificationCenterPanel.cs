@@ -205,9 +205,10 @@ internal static class ReminderDialog
         {
             Title = "یادآور تازه — نگارخانه", Width = 400, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize,
             WindowStartupLocation = owner != null ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen,
-            FlowDirection = FlowDirection.RightToLeft, FontFamily = DesktopTheme.Font, Topmost = owner == null, Owner = owner,
+            FontFamily = DesktopTheme.Font, Topmost = owner == null, Owner = owner,
             Background = new SolidColorBrush(Color.FromRgb(0x14, 0x1C, 0x2E)), Foreground = DesktopTheme.TextBrush
         };
+        Views.RtlWindow.Use(w);
         var root = new StackPanel { Margin = new Thickness(18) };
         root.Children.Add(new TextBlock { Text = "چه چیزی را یادآوری کنم؟", Foreground = DesktopTheme.TextBrush, Margin = new Thickness(0, 0, 0, 4) });
         var text = new TextBox { Padding = new Thickness(6, 4, 6, 4), FontSize = 14 };

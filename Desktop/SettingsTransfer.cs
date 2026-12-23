@@ -205,11 +205,12 @@ public static class SettingsTransfer
             TransferSettings.Update(mine =>
             {
                 if (!string.IsNullOrWhiteSpace(t.SaveFolder)) mine.SaveFolder = t.SaveFolder;
-                mine.AlwaysOn = t.AlwaysOn; mine.OpenFolderWhenDone = t.OpenFolderWhenDone;
+                mine.AlwaysOn = t.AlwaysOn; mine.OpenFolderWhenDone = t.OpenFolderWhenDone; mine.CopyWhenDone = t.CopyWhenDone; mine.SortByKind = t.SortByKind;
+                mine.HotkeyModifiers = t.HotkeyModifiers; mine.HotkeyKey = t.HotkeyKey;
                 // The default name contains the name of the old PC.
                 if (!string.IsNullOrWhiteSpace(t.Alias) && !t.Alias.StartsWith("نگارخانه · ", StringComparison.Ordinal)) mine.Alias = t.Alias;
             });
-            if (Application.Current != null) TransferHub.ApplyBackgroundSetting();
+            if (Application.Current is { } app) { TransferHub.ApplyBackgroundSetting(); app.Dispatcher.BeginInvoke(() => TransferShortcut.Apply()); } // shortcuts belong to the UI thread
         });
         foreach (var file in p.Themes)
             Try("تم‌های من", () =>

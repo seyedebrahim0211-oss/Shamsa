@@ -82,6 +82,9 @@ public static class FileKinds
     /// <summary>Wraps Latin text (e.g. "Images (12)") in an LTR embedding so it renders intact inside Persian sentences.</summary>
     public static string Ltr(string text) => "‪" + text + "‬";
 
+    /// <summary>"۱۲۸۰ در ۷۲۰": with a × between Latin numbers, WPF swaps width and height inside a Persian line.</summary>
+    public static string Dimensions(int width, int height) => Transfer.TransferProtocol.Digits($"{width} در {height}");
+
     public static string FormatSize(long bytes)
     {
         string[] units = { "B", "KB", "MB", "GB", "TB" };

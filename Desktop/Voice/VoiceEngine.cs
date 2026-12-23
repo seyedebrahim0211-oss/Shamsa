@@ -13,7 +13,7 @@ internal static class VoiceEngine
 {
     private const string ModelName = "vosk-model-small-fa-0.42";
     private const string Digest = "977cb5faa538f3a835ccfd35f5f6d8284b5c450b89c700b9bd4736b66536ad46";
-    private static readonly string Parent = Path.Combine(AppPaths.DataDir, "speech");
+    internal static string Parent { get; set; } = Path.Combine(AppPaths.DataDir, "speech");
     private static string Location => Path.Combine(Parent, ModelName);
     internal static bool Installed => File.Exists(Path.Combine(Location, "am", "final.mdl"));
     private static readonly SemaphoreSlim InstallGate = new(1);
@@ -50,6 +50,15 @@ internal static class VoiceEngine
             Directory.Move(Path.Combine(stage, ModelName), Location);
         }
         finally { try { if (Directory.Exists(stage)) Directory.Delete(stage, true); } finally { InstallGate.Release(); } }
+    }
+
+    /// <summary>A recogniser for a whole recording; it works beside voice commands and must be disposed.</summary>
+    internal static VoskRecognizer Recognizer()
+    {
+        lock (RecognitionGate) _model ??= new Model(Location);
+        var rec = new VoskRecognizer(_model, 16000);
+        rec.SetWords(true);
+        return rec;
     }
 
     /// <summary>

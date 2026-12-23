@@ -19,6 +19,13 @@ internal sealed class TransferSettings
     public bool AlwaysOn { get; set; }
     /// <summary>Open the folder after an incoming batch finishes.</summary>
     public bool OpenFolderWhenDone { get; set; } = true;
+    /// <summary>Photos, videos, documents, … each go to their own folder inside the receive folder.</summary>
+    public bool SortByKind { get; set; } = true;
+    /// <summary>Put received files on the clipboard, ready to paste.</summary>
+    public bool CopyWhenDone { get; set; }
+    /// <summary>System-wide shortcut that brings up the receive page (Ctrl+Alt+D); key 0 = none.</summary>
+    public uint HotkeyModifiers { get; set; } = TransferShortcut.DefaultModifiers;
+    public int HotkeyKey { get; set; } = TransferShortcut.DefaultKey;
     /// <summary>Optional receive PIN (LocalSend "?pin="): when set, other apps must send it before anything is shown or received.</summary>
     public string ReceivePin { get; set; } = "";
     /// <summary>Devices whose files are saved without a question. Recognised by their certificate, never by name.</summary>

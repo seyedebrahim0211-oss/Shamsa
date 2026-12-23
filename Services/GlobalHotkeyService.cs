@@ -32,13 +32,17 @@ public sealed class GlobalHotkeyService : IDisposable
         _source.AddHook(WndProc);
     }
 
+    private (uint Modifiers, int Key) _current;
+
     public bool Register(uint modifiers, int virtualKey)
     {
+        if (_registered && _current == (modifiers, virtualKey)) return true; // called after every settings change
         EnsureWindow();
         Unregister();
 
         if (virtualKey <= 0 || _source == null) return false;
         _registered = NativeMethods.RegisterHotKey(_source.Handle, HotkeyId, modifiers | NativeMethods.MOD_NOREPEAT, (uint)virtualKey);
+        _current = (modifiers, virtualKey);
         if (_registered)
             AppLog.Info($"Global hotkey registered: {FormatShortcut(modifiers, virtualKey)}");
         else

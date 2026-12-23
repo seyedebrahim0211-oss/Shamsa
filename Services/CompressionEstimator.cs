@@ -30,7 +30,7 @@ public static class CompressionEstimator
         var fi = new FileInfo(path);
         bool gpu = SettingsService.Current.HardwareEncoding && FileKinds.IsVideo(path);
         return string.Join("|", path, fi.Exists ? fi.Length : 0, fi.Exists ? fi.LastWriteTimeUtc.Ticks : 0, o.QualityPercent, o.ResolutionMode, o.ImageFormatMode,
-            o.TargetVideoSizeMb, o.VideoCodec, o.AudioFormatMode, o.AudioKbps, o.DocumentLevel, o.AspectMode, gpu);
+            o.TargetVideoSizeMb, o.VideoCodec, o.AudioFormatMode, o.AudioKbps, o.DocumentLevel, o.AspectMode, o.LimitAudio, gpu);
     }
 
     public static bool TryGetCached(string path, CompressionSettings opts, out CompressionEstimate estimate)

@@ -16,6 +16,13 @@ public partial class App
         catch (Exception ex) { AppLog.Error("Recorder initialisation failed", ex); }
         try { DesktopFeature.Initialize(); }
         catch (Exception ex) { AppLog.Error("Desktop environment initialisation failed", ex); }
+        // Last, so it never takes a combination away from the features above.
+        try
+        {
+            Services.Transfer.TransferShortcut.Pressed = Views.PhoneWindow.ToggleReceive;
+            Services.Transfer.TransferShortcut.Apply();
+        }
+        catch (Exception ex) { AppLog.Error("Receive shortcut failed", ex); }
         WireVoiceCommands();
     }
 

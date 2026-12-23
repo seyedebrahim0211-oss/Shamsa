@@ -93,7 +93,7 @@ public sealed class MediaToolsSettingsWindow : Window
     private static readonly string[] AspectNames = { "حفظ کادر", "۹:۱۶ عمودی", "۴:۵", "۱:۱ مربع", "۱۶:۹ افقی" };
     private static readonly string[] ImageFormatNames = { "هوشمند", "WEBP", "JPG", "حفظ فرمت" };
     private static readonly string[] AudioFormatNames = { "MP3", "M4A (AAC)", "OPUS" };
-    private static readonly int[] TargetMbValues = { 0, 8, 10, 15, 25, 50, 100, 200 };
+    private static readonly int[] TargetMbValues = { 0, 8, 10, 15, 19, 25, 50, 100, 200 };
     private static readonly int[] AudioKbpsValues = { 0, 48, 64, 96, 128, 160, 192, 256, 320 };
 
     private UIElement BuildPresetsTab()
@@ -171,7 +171,7 @@ public sealed class MediaToolsSettingsWindow : Window
         var quality = new Slider { Minimum = 15, Maximum = 95, Value = s.QualityPercent, Width = 220, HorizontalAlignment = HorizontalAlignment.Left, IsSnapToTickEnabled = true, TickFrequency = 1 };
         var qualityText = ToolUi.Label($"{s.QualityPercent}٪", 12, ToolUi.Muted);
         quality.ValueChanged += (_, _) => qualityText.Text = $"{(int)quality.Value}٪";
-        var target = ToolUi.Combo(TargetMbValues.Select(v => v == 0 ? "بدون سقف (کیفیت ثابت)" : $"حداکثر {v} مگابایت"), Math.Max(0, Array.IndexOf(TargetMbValues, s.TargetVideoSizeMb)));
+        var target = ToolUi.Combo(TargetMbValues.Select(v => v switch { 0 => "بدون سقف (کیفیت ثابت)", 19 => "زیر ۲۰ مگابایت (ایتا)", _ => $"حداکثر {v} مگابایت" }), Math.Max(0, Array.IndexOf(TargetMbValues, s.TargetVideoSizeMb)));
         var imgFmt = ToolUi.Combo(ImageFormatNames, s.ImageFormatMode);
         var audFmt = ToolUi.Combo(AudioFormatNames, s.AudioFormatMode);
         var audKbps = ToolUi.Combo(AudioKbpsValues.Select(v => v == 0 ? "خودکار" : $"{v} kbps"), Math.Max(0, Array.IndexOf(AudioKbpsValues, s.AudioKbps)));

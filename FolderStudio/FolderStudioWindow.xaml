@@ -9,7 +9,6 @@
         Foreground="{DynamicResource TextBrush}"
         FontFamily="{StaticResource UiFont}"
         FontSize="12.5"
-        FlowDirection="RightToLeft"
         AllowDrop="True" DragOver="Window_DragOver" Drop="Window_Drop"
         TextOptions.TextFormattingMode="Display">
 
@@ -55,7 +54,7 @@
         </Style>
     </Window.Resources>
 
-    <Grid Margin="14,10,14,14">
+    <Grid Margin="14,10,14,14" FlowDirection="RightToLeft">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>

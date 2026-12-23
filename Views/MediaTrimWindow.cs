@@ -306,7 +306,7 @@ public sealed class MediaTrimWindow : Window
         _start = 0;
         _end = _duration;
         var parts = new List<string> { "مدت " + ToolUi.FormatTime(_duration) };
-        if (_streams.HasVideo) parts.Add($"{_streams.Width}×{_streams.Height} · {_streams.VideoCodec?.ToUpperInvariant()}");
+        if (_streams.HasVideo) parts.Add($"{FileKinds.Dimensions(_streams.Width, _streams.Height)} · {_streams.VideoCodec?.ToUpperInvariant()}");
         if (_streams.HasAudio) parts.Add("صدا " + _streams.AudioCodec?.ToUpperInvariant());
         else if (_isVideo) parts.Add("بدون صدا");
         parts.Add(FileKinds.FormatSize(new FileInfo(_file).Length));
@@ -415,7 +415,7 @@ public sealed class MediaTrimWindow : Window
         }
     }
 
-    private static BitmapImage? ToBitmap(byte[]? bytes)
+    internal static BitmapImage? ToBitmap(byte[]? bytes)
     {
         if (bytes is not { Length: > 0 }) return null;
         try
@@ -431,7 +431,7 @@ public sealed class MediaTrimWindow : Window
         catch { return null; }
     }
 
-    private static async Task<byte[]?> RunToBytesAsync(string ffmpeg, IEnumerable<string> args)
+    internal static async Task<byte[]?> RunToBytesAsync(string ffmpeg, IEnumerable<string> args)
     {
         var psi = new ProcessStartInfo
         {

@@ -575,6 +575,7 @@
                                     <ComboBox x:Name="CompressTargetMbBox" Width="215" SelectionChanged="CompressOption_Changed">
                                         <ComboBoxItem Content="خودکار (بر اساس کیفیت)" Tag="0"/>
                                         <ComboBoxItem Content="زیر 10 MB (دیسکورد/ایمیل)" Tag="10"/>
+                                        <ComboBoxItem Content="زیر 20 MB (ایتا)" Tag="19"/>
                                         <ComboBoxItem Content="زیر 25 MB (جیمیل/تلگرام)" Tag="25"/>
                                         <ComboBoxItem Content="زیر 50 MB" Tag="50"/>
                                         <ComboBoxItem Content="زیر 100 MB" Tag="100"/>

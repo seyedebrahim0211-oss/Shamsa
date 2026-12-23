@@ -175,7 +175,7 @@ public partial class App : Application
         if (HandleFeatureArgs(e.Args)) return;
 
         // Nearby transfer (LocalSend compatible): incoming requests open the transfer window; optional tray visibility.
-        Shamsa.Services.Transfer.TransferHub.OpenWindow = () => Shamsa.Views.PhoneWindow.Open([]);
+        Shamsa.Services.Transfer.TransferHub.OpenWindow = Shamsa.Views.PhoneWindow.Receive;
         Shamsa.Services.Transfer.TransferHub.ApplyBackgroundSetting();
 
         bool silent = e.Args.Any(a => a.Equals("--tray", StringComparison.OrdinalIgnoreCase));
@@ -473,6 +473,8 @@ public partial class App : Application
         menu.Items.Add("📸 اسکرین‌شات (Ctrl+Alt+S)", null, (_, _) => Shamsa.Recording.RecorderFeature.TakeScreenshot());
         menu.Items.Add("🎥 ضبط صفحه (Ctrl+Alt+R)", null, (_, _) => OpenHub("capture.recorder"));
         menu.Items.Add("📱 ارسال به گوشی", null, (_, _) => Shamsa.Views.PhoneWindow.Pick());
+        var receive = menu.Items.Add("📥 دریافت از گوشی", null, (_, _) => Shamsa.Views.PhoneWindow.Receive());
+        menu.Opening += (_, _) => receive.Text = "📥 دریافت از گوشی" + (Shamsa.Services.Transfer.TransferShortcut.Text is { } keys ? $" ({keys.Replace(" ", "")})" : "");
         menu.Items.Add("⚡ پنل سریع", null, (_, _) => QuickPanel.Open());
         menu.Items.Add(new Forms.ToolStripSeparator());
 

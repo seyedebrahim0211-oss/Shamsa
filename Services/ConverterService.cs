@@ -33,8 +33,8 @@ public readonly record struct CompressionEstimate(
     public bool AlreadySmall => Measured && EstimatedBytes >= OrigBytes;
 }
 
-/// <summary>How one video is encoded. VideoKbps 0 = constant quality; MaxSide 0 = the size chosen in the settings.</summary>
-public readonly record struct VideoPlan(long VideoKbps, int AudioKbps, int MaxSide);
+/// <summary>How one video is encoded. VideoKbps 0 = constant quality; MaxSide 0 = the size chosen in the settings; HalfRate = every second frame.</summary>
+public readonly record struct VideoPlan(long VideoKbps, int AudioKbps, int MaxSide, bool HalfRate = false);
 
 /// <summary>Range to keep (or remove) from a video or audio file.</summary>
 public sealed record TrimRequest(double Start, double End, bool Precise, bool RemoveSelection = false, bool FadeAudio = false);
@@ -80,6 +80,9 @@ public sealed class ConverterService
         ["pdfmerge"] = "ادغام PDFها",
         ["pdfimages"] = "صفحات PDF به عکس",
         ["trim"] = "برش",
+        ["cover"] = "کاور ویدیو",
+        ["split"] = "تقسیم به قسمت‌های زیر ۲۰ مگابایت",
+        ["autosub"] = "زیرنویس خودکار فارسی",
         ["crop"] = "برش کادر",
         ["speed"] = "تغییر سرعت",
         ["join"] = "چسباندن ویدیوها",
@@ -122,6 +125,7 @@ public sealed class ConverterService
         ["balanced"] = "متعادل",
         ["print"] = "کیفیت چاپ",
         ["tg"] = "تلگرام",
+        ["eitaa"] = "ایتا (زیر ۲۰ مگابایت)",
         ["wa"] = "واتس‌اپ (زیر ۱۶ مگابایت)",
         ["igstory"] = "استوری اینستاگرام ۹:۱۶",
         ["igpost"] = "پست اینستاگرام ۴:۵",
@@ -199,7 +203,7 @@ public sealed class ConverterService
             "trim" => video || audio,
             "crop" or "watermark" => video || (image && !isGif),
             "speed" => video || audio,
-            "join" or "subburn" or "subsoft" => video,
+            "join" or "subburn" or "subsoft" or "cover" or "split" or "autosub" => video,
             "ocr" => (image && !isGif) || ext == ".pdf",
             _ => false
         };
@@ -227,7 +231,7 @@ public sealed class ConverterService
         var list = items as IList<string> ?? items.ToList();
         if (verb is "zip" or "zipeach" or "shelf" or "copypath") return list.Count > 0;
         if (verb == "pdfmerge") return list.Count(f => File.Exists(f) && DocumentTools.IsPdf(f)) >= 2;
-        if (verb == "trim") return list.Count == 1 && File.Exists(list[0]) && IsSupported(list[0], verb);
+        if (verb is "trim" or "cover" or "autosub") return list.Count == 1 && File.Exists(list[0]) && IsSupported(list[0], verb);
         if (verb == "join") return list.Count(f => File.Exists(f) && IsSupported(f, verb)) >= 2;
         if (verb == "pdfextract") return list.Count(f => File.Exists(f) && DocumentTools.IsPdf(f)) == 1;
         if (verb is "subburn" or "subsoft")
@@ -301,7 +305,9 @@ public sealed class ConverterService
             case "max": o.QualityPercent = 45; o.DocumentLevel = 2; o.ResolutionMode = 2; o.ImageFormatMode = o.ImageFormatMode == 3 ? 3 : 1; break;
             // social networks (video and image)
             case "tg": o.ResolutionMode = 2; o.QualityPercent = 68; o.TargetVideoSizeMb = 0; o.VideoCodec = 0; o.ImageFormatMode = 2; o.AudioKbps = 128; break;
-            case "wa": o.ResolutionMode = 2; o.QualityPercent = 64; o.TargetVideoSizeMb = 15; o.VideoCodec = 0; o.ImageFormatMode = 2; o.AudioKbps = 96; break;
+            // 19 MB of 1024x1024 bytes is 19.9 million bytes: below 20 however the messenger counts.
+            case "eitaa": o.ResolutionMode = 1; o.QualityPercent = 74; o.TargetVideoSizeMb = 19; o.VideoCodec = 0; o.ImageFormatMode = 2; o.AudioFormatMode = 0; o.AudioKbps = 128; o.LimitAudio = true; o.DocumentLevel = 1; break;
+            case "wa": o.LimitAudio = true; o.ResolutionMode = 2; o.QualityPercent = 64; o.TargetVideoSizeMb = 15; o.VideoCodec = 0; o.ImageFormatMode = 2; o.AudioKbps = 96; break;
             case "igstory": o.AspectMode = 1; o.ResolutionMode = 1; o.QualityPercent = 80; o.TargetVideoSizeMb = 0; o.VideoCodec = 0; o.ImageFormatMode = 2; break;
             case "igpost": o.AspectMode = 2; o.ResolutionMode = 9; o.QualityPercent = 80; o.TargetVideoSizeMb = 0; o.VideoCodec = 0; o.ImageFormatMode = 2; break;
             case "igsquare": o.AspectMode = 3; o.ResolutionMode = 10; o.QualityPercent = 80; o.TargetVideoSizeMb = 0; o.VideoCodec = 0; o.ImageFormatMode = 2; break;
@@ -406,25 +412,31 @@ public sealed class ConverterService
         long limit = opts.TargetVideoSizeMb * 1024L * 1024L;
         if (limit <= 0 || duration <= 1.0 || (meta.SizeBytes > 0 && meta.SizeBytes <= limit)) return new VideoPlan(0, audio, 0);
 
-        double total = limit * 8.0 * 0.93 * Math.Clamp(opts.BitrateScale, 0.2, 1) / duration / 1000.0;
+        // 5 kbps: the index an MP4 keeps for every picture and sound packet.
+        double total = Math.Max(1, limit * 8.0 * 0.97 * Math.Clamp(opts.BitrateScale, 0.2, 1) / duration / 1000.0 - 5);
         if (streams is { HasVideo: true, HasAudio: false }) audio = 0;
         else if (total < 100) audio = Math.Min(audio, 24);
         else if (total < 320) audio = Math.Min(audio, total < 180 ? 32 : 64);
+        else if (total < 700) audio = Math.Min(audio, 96);
         long video = (long)Math.Clamp(total - audio, 30, 12000);
 
         int maxSide = 0;
+        bool half = false;
         var (w, h) = ComputeTargetDimensions(meta.Width, meta.Height, FileKind.Video, opts);
         if (w > 0 && h > 0)
         {
             double bitsPerPixel = opts.VideoCodec == 1 ? 0.018 : 0.028;
+            double rate = streams is { Fps: > 1 } ? Math.Clamp(streams.Fps, 10, 120) : 30;
+            // Smooth 50/60 fps costs almost twice the bits: give it up before giving up sharpness.
+            if (rate > 40 && video * 1000.0 / (w * (double)h * rate) < bitsPerPixel * 1.6) { half = true; rate /= 2; }
             foreach (int side in new[] { int.MaxValue, 1920, 1600, 1280, 1024, 854, 640, 480, 360 })
             {
                 double f = Math.Min(1, side / (double)Math.Max(w, h));
                 if (f < 1) maxSide = side;
-                if (video * 1000.0 / (w * f * h * f * 30) >= bitsPerPixel) break;
+                if (video * 1000.0 / (w * f * h * f * rate) >= bitsPerPixel) break;
             }
         }
-        return new VideoPlan(video, audio, maxSide);
+        return new VideoPlan(video, audio, maxSide, half);
     }
 
     /// <summary>تخمین فوری حجم و ابعاد خروجی؛ مقدار دقیق را <see cref="CompressionEstimator"/> اندازه می‌گیرد.</summary>
@@ -512,7 +524,7 @@ public sealed class ConverterService
         else if (kind == FileKind.Audio)
         {
             if (meta.DurationSeconds > 0.5)
-                estBytes = Math.Max(8192, (long)((opts.EffectiveAudioKbps * 1000.0 / 8.0) * meta.DurationSeconds));
+                estBytes = Math.Max(8192, (long)((opts.AudioKbpsFor(meta.DurationSeconds) * 1000.0 / 8.0) * meta.DurationSeconds));
             else
                 estBytes = Math.Max(8192, (long)(origBytes * 0.55));
         }
@@ -570,6 +582,7 @@ public sealed class ConverterService
             case "silence": return (AudioExtensionsKept.Contains(inExt) ? inExt : ".mp3", "_trimmed");
             case "pdfimages": return (string.Empty, "_pages");
             case "pdfsplit": return (string.Empty, "_split");
+            case "split": return (string.Empty, "_parts");
             case "pdfrotate": return (".pdf", "_rotated");
             case "pdfextract": return (".pdf", "_selected");
             case "pdflock": return (".pdf", "_locked");
@@ -1041,6 +1054,50 @@ public sealed class ConverterService
         };
     }
 
+    private const double TwoPassMaxSeconds = 40 * 60;
+
+    /// <summary>
+    /// Splits a size-limited software encode in two: the first run only measures the video, the second spends the bits
+    /// where they are needed. Null when the arguments are for anything else.
+    /// </summary>
+    /// <remarks>The statistics are named relative to the working directory: x265 cannot take a path with a colon.</remarks>
+    internal static (List<string> First, List<string> Second)? TwoPass(IReadOnlyList<string> args)
+    {
+        int codec = args.ToList().IndexOf("-c:v");
+        if (codec < 0 || !args.Contains("-b:v") || args[codec + 1] is not ("libx264" or "libx265")) return null;
+        List<string> Pass(int n)
+        {
+            var a = args.ToList();
+            int p = a.IndexOf("-x265-params");
+            if (p >= 0) a[p + 1] += $":pass={n}:stats=pass.log";
+            else a.InsertRange(codec + 2, ["-pass", n.ToString(CultureInfo.InvariantCulture), "-passlogfile", "pass"]);
+            return a;
+        }
+        var first = Pass(1);
+        foreach (var option in new[] { "-c:a", "-b:a", "-movflags" })
+            if (first.IndexOf(option) is >= 0 and var i) first.RemoveRange(i, 2);
+        if (first.IndexOf("0:a?") is > 0 and var sound) first.RemoveRange(sound - 1, 2);
+        first[^1] = "NUL";
+        first.InsertRange(first.Count - 1, ["-an", "-f", "null"]);
+        return (first, Pass(2));
+    }
+
+    /// <summary>One encode, in two passes when the size is limited.</summary>
+    internal static async Task<(bool Ok, string Error)> EncodeAsync(string ffmpeg, List<string> args, Action<double> report, CancellationToken ct, double expected)
+    {
+        if (TwoPass(args) is not { } passes) return await RunFfmpegAsync(ffmpeg, args, report, ct, expected);
+        string work = Path.Combine(Path.GetTempPath(), "Negarkhaneh", "pass_" + Guid.NewGuid().ToString("N")[..10]);
+        try
+        {
+            Directory.CreateDirectory(work);
+            var first = await RunFfmpegAsync(ffmpeg, passes.First, f => report(f * 0.35), ct, expected, work);
+            if (first.Ok) return await RunFfmpegAsync(ffmpeg, passes.Second, f => report(0.35 + f * 0.65), ct, expected, work);
+            AppLog.Warn("Measuring pass failed, encoding in one: " + first.Error);
+            return await RunFfmpegAsync(ffmpeg, args, report, ct, expected);
+        }
+        finally { try { Directory.Delete(work, true); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } }
+    }
+
     private static void BuildCompressArguments(
         List<string> args, FileKind kind, string input, string output, CompressionSettings opts, MediaMeta meta, MediaStreams? streams)
     {
@@ -1048,10 +1105,14 @@ public sealed class ConverterService
         {
             var plan = PlanVideo(opts, meta, streams);
             string scaleExpr = JoinFilters(AspectCropFilter(opts.AspectMode), plan.MaxSide > 0 ? LongSideFilter(plan.MaxSide, isVideo: true) : BuildScaleFilter(opts.ResolutionMode, isVideo: true));
+            if (plan.HalfRate) scaleExpr = JoinFilters($"fps={(streams!.Fps / 2).ToString("0.###", CultureInfo.InvariantCulture)}", scaleExpr);
             int audioKbps = Math.Max(24, plan.AudioKbps);
             bool hevc = opts.VideoCodec == 1;
             string? hw = opts.HardwareEncoder;
             if (hw != null && hw.StartsWith("hevc", StringComparison.Ordinal) != hevc) hw = null; // wrong codec family: use the CPU
+            // With a size limit every bit counts: the CPU looks at the whole video first and gives busy scenes more.
+            // Only very long videos stay on the GPU, where that would take too long.
+            if (plan.VideoKbps > 0 && meta.DurationSeconds <= TwoPassMaxSeconds) hw = null;
 
             args.AddRange(new[] { "-map", "0:v:0", "-map", "0:a?" });
 
@@ -1072,8 +1133,8 @@ public sealed class ConverterService
                     args.AddRange(new[]
                     {
                         "-b:v", $"{videoKbps}k",
-                        "-maxrate", $"{(long)(videoKbps * 1.35)}k",
-                        "-bufsize", $"{videoKbps * 2}k"
+                        "-maxrate", $"{videoKbps * 5 / 2}k",
+                        "-bufsize", $"{videoKbps * 5}k"
                     });
                 else
                     args.AddRange(new[] { "-crf", crf.ToString(CultureInfo.InvariantCulture) });
@@ -1091,7 +1152,7 @@ public sealed class ConverterService
         if (kind == FileKind.Audio)
         {
             args.AddRange(new[] { "-vn", "-map", "0:a:0" });
-            args.AddRange(AudioEncodeArgs(Path.GetExtension(output).ToLowerInvariant(), opts.EffectiveAudioKbps));
+            args.AddRange(AudioEncodeArgs(Path.GetExtension(output).ToLowerInvariant(), opts.AudioKbpsFor(meta.DurationSeconds)));
             return;
         }
 
@@ -1233,8 +1294,8 @@ public sealed class ConverterService
                     string output;
                     lock (stateLock)
                     {
-                        output = verb is "pdfimages" or "pdfsplit"
-                            ? GetUniquePath(Path.Combine(Path.GetDirectoryName(file)!, Path.GetFileNameWithoutExtension(file) + (verb == "pdfsplit" ? "_split" : "_pages")))
+                        output = verb is "pdfimages" or "pdfsplit" or "split"
+                            ? GetUniquePath(Path.Combine(Path.GetDirectoryName(file)!, Path.GetFileNameWithoutExtension(file) + (verb == "pdfsplit" ? "_split" : verb == "split" ? "_parts" : "_pages")))
                             : GetOutputPath(file, action, compOpts);
                         // reserve the name so a parallel run never picks the same one
                         if (degree > 1) { try { File.WriteAllBytes(output, Array.Empty<byte>()); } catch { } }
@@ -1252,7 +1313,7 @@ public sealed class ConverterService
                         throw;
                     }
 
-                    bool isDir = verb is "pdfimages" or "pdfsplit";
+                    bool isDir = verb is "pdfimages" or "pdfsplit" or "split";
                     bool produced = ok && (isDir ? Directory.Exists(output) : File.Exists(output) && new FileInfo(output).Length > 0);
                     if (produced && verb == "compress" && File.Exists(output) && new FileInfo(output).Length >= new FileInfo(file).Length)
                     {
@@ -1278,7 +1339,7 @@ public sealed class ConverterService
                         }
 
                         // Frames, page images, extracted text and new copies are extras, never a replacement for the file.
-                        bool derivative = verb is "pdfimages" or "pdfsplit" or "pdfextract" or "pdflock" or "ocr"
+                        bool derivative = verb is "pdfimages" or "pdfsplit" or "split" or "pdfextract" or "pdflock" or "ocr"
                                           || (FileKinds.IsVideo(file) && verb is "jpg" or "png");
                         if (MoveOriginalsToRecycleBin && !derivative)
                         {
@@ -1319,6 +1380,7 @@ public sealed class ConverterService
             }
 
             string msg = $"{orderedOutputs.Count} از {files.Count} فایل با موفقیت پردازش شد ({ActionLabel(action)}).";
+            if (verb == "split") msg = $"{orderedOutputs.Sum(d => Directory.GetFiles(d).Length)} قسمت زیر ۲۰ مگابایت ساخته شد؛ آن‌ها را به ترتیب شماره بفرستید.";
             if (origTotal > 0 && outTotal > 0 && verb is not ("ocr" or "pdflock" or "pdfunlock"))
             {
                 long saved = origTotal - outTotal;
@@ -1333,6 +1395,13 @@ public sealed class ConverterService
                 }
             }
             if (alreadySmall > 0) msg += $" | {alreadySmall} فایل از قبل بهینه بود";
+            if (verb == "compress" && compOpts.TargetVideoSizeMb is > 0 and var mb && (compOpts.LimitAudio || orderedOutputs.Any(FileKinds.IsVideo)))
+            {
+                // A sender has to know before the messenger refuses the file.
+                bool Over(string f) { try { return (compOpts.LimitAudio || FileKinds.IsVideo(f)) && new FileInfo(f).Length > mb * 1048576L; } catch (IOException) { return false; } }
+                int big = orderedOutputs.Count(Over) + files.Count(f => !outputMap.ContainsKey(f) && !failed.Contains(f) && Over(f));
+                if (big > 0) msg += $" | ⚠ {big} فایل هنوز از {(compOpts.LimitAudio ? mb + 1 : mb)} مگابایت بزرگ‌تر است؛ برای ویدیوی بلند «تقسیم به قسمت‌های زیر ۲۰ مگابایت» را بزنید";
+            }
             if (errors.Count > 0)
                 msg += $" | {errors.Count} خطا";
 
@@ -1370,7 +1439,7 @@ public sealed class ConverterService
     {
         var (verb, _) = ParseAction(action);
         if (NoFfmpegVerbs.Contains(verb)) return false;
-        if (verb is "trim" or "join") return true;
+        if (verb is "trim" or "join" or "cover" or "split" or "autosub") return true;
         return ExpandInputs(items, action).Any(f => NeedsFfmpeg(verb, f));
     }
 
@@ -1447,6 +1516,7 @@ public sealed class ConverterService
     private static async Task<(bool Ok, string Error)> RunFfmpegActionAsync(string verb, string action, string file, string output,
         CompressionSettings opts, string ffmpegPath, Action<double> report, JobContext context, CancellationToken ct)
     {
+        if (verb == "split") return await VideoSplit.RunAsync(ffmpegPath, file, output, report, ct);
         var meta = MediaProbeService.GetMediaMeta(file);
 
         if (verb is "watermark" or "subburn" or "subsoft")
@@ -1502,7 +1572,7 @@ public sealed class ConverterService
         }
 
         MediaStreams? probed = null;
-        if (verb is "mp4" or "mov" or "mkv" or "webm" or "m4a" or "mp3" or "opus" or "flac" || (verb == "compress" && FileKinds.IsVideo(file)))
+        if (verb is "mp4" or "mov" or "mkv" or "webm" or "m4a" or "mp3" or "opus" or "flac" || (verb == "compress" && (FileKinds.IsVideo(file) || opts.LimitAudio && FileKinds.Of(file) == FileKind.Audio)))
             probed = await FfmpegProbe.ProbeAsync(ffmpegPath, file, ct);
 
         if (probed != null)
@@ -1518,17 +1588,18 @@ public sealed class ConverterService
 
         double expected = probed?.DurationSeconds ?? 0;
         if (verb == "speed" && meta.DurationSeconds > 0) expected = meta.DurationSeconds / SpeedOf(ParseAction(action).Preset);
-        var run = await RunFfmpegAsync(ffmpegPath, BuildArguments(action, file, output, opts, meta, probed), report, ct, expected);
+        if (verb == "compress" && expected > 0 && meta.DurationSeconds <= 0) meta = meta with { DurationSeconds = expected };
+        var run = await EncodeAsync(ffmpegPath, BuildArguments(action, file, output, opts, meta, probed), report, ct, expected);
 
-        // "At most 10 MB" is a promise: when the encoder overshot, run once more with exactly that much less.
+        // "At most 10 MB" is a promise: when the encoder overshot, run again with exactly that much less.
         long limit = opts.TargetVideoSizeMb * 1024L * 1024L;
-        if (run.Ok && verb == "compress" && FileKinds.IsVideo(file) && PlanVideo(opts, meta, probed).VideoKbps > 0
-            && File.Exists(output) && new FileInfo(output).Length is var size && size > limit)
+        var tighter = opts.Clone();
+        for (int again = 0; again < 2 && run.Ok && verb == "compress" && FileKinds.IsVideo(file) && PlanVideo(tighter, meta, probed).VideoKbps > 0
+            && File.Exists(output) && new FileInfo(output).Length is var size && size > limit; again++)
         {
             AppLog.Info($"Result {size} is over the limit {limit}; encoding once more");
-            var tighter = opts.Clone();
-            tighter.BitrateScale = Math.Clamp(opts.BitrateScale * limit / size * 0.97, 0.2, 1);
-            run = await RunFfmpegAsync(ffmpegPath, BuildArguments(action, file, output, tighter, meta, probed), report, ct, expected);
+            tighter.BitrateScale = Math.Clamp(tighter.BitrateScale * limit / size * 0.97, 0.2, 1);
+            run = await EncodeAsync(ffmpegPath, BuildArguments(action, file, output, tighter, meta, probed), report, ct, expected);
         }
         return run;
     }

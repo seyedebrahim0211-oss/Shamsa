@@ -144,6 +144,20 @@ public static class ShellActions
         return false;
     }
 
+    /// <summary>Files ready to paste in Explorer, a messenger or an e-mail.</summary>
+    public static bool TrySetClipboardFiles(IEnumerable<string> paths)
+    {
+        var files = new System.Collections.Specialized.StringCollection();
+        foreach (var p in paths) if (File.Exists(p)) files.Add(p);
+        if (files.Count == 0) return false;
+        for (int i = 0; i < 5; i++)
+        {
+            try { Clipboard.SetFileDropList(files); return true; }
+            catch (COMException) { Thread.Sleep(40); }
+        }
+        return false;
+    }
+
     public static string? PickFolder(string? initial = null, Window? owner = null)
     {
         using var dialog = new Forms.FolderBrowserDialog { UseDescriptionForTitle = true, Description = "انتخاب پوشه" };

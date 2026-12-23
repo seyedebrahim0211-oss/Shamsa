@@ -12,7 +12,7 @@ public static class ExplorerMenu
 {
     private const string VerbName = "Negarkhaneh";
     private const string Marker = "NegarMenuVersion";
-    private const int MenuVersion = 1;
+    private const int MenuVersion = 2;
 
     public sealed record Entry(string Id, string Text, string Arguments);
 
@@ -30,11 +30,15 @@ public static class ExplorerMenu
                 new("01trim", "✂ برش ویدیو…", "--trim \"%1\""),
                 new("02compress", "🗜 کم‌حجم (هوشمند)", "--action compress:smart \"%1\""),
                 new("03v720", "📱 کم‌حجم ۷۲۰p", "--action compress:v720 \"%1\""),
+                new("04eitaa", "🟠 آماده برای ایتا (زیر ۲۰ مگ)", "--action compress:eitaa \"%1\""),
+                new("04split", "🔪 تقسیم به قسمت‌های زیر ۲۰ مگ", "--action split \"%1\""),
                 new("04tg", "✈ آماده برای تلگرام", "--action compress:tg \"%1\""),
                 new("05wa", "💬 واتس‌اپ (زیر ۱۶ مگ)", "--action compress:wa \"%1\""),
+                new("06cover", "🎬 کاور ویدیو…", "--action cover \"%1\""),
                 new("06story", "📲 استوری اینستاگرام ۹:۱۶", "--action compress:igstory \"%1\""),
                 new("07mp4", "🎬 تبدیل به MP4", "--action mp4 \"%1\""),
                 new("08mp3", "🎵 استخراج صدا (MP3)", "--action mp3 \"%1\""),
+                new("09autosub", "🎙 زیرنویس خودکار فارسی…", "--action autosub \"%1\""),
                 new("09sub", "💬 چسباندن زیرنویس هم‌نام", "--action subburn:std \"%1\""),
                 new("10queue", "📋 صف کارها", "--queue")
             };
