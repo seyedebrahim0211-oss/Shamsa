@@ -683,7 +683,7 @@
                                                Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" FlowDirection="LeftToRight"/>
                                     <TextBlock Text="↻ به‌روزرسانی هوشمند نگارخانه" Style="{StaticResource SectionTitle}"/>
                                 </DockPanel>
-                                <TextBlock Text="نسخه‌های جدید از GitHub Releases رسمی دریافت و قبل از نصب با SHA-256 همان انتشار تطبیق داده می‌شوند. تنظیمات و فایل‌های شما پس از به‌روزرسانی حفظ می‌شوند."
+                                <TextBlock Text="نسخه‌های جدید از سرور رسمی دریافت و قبل از نصب با SHA-256 همان انتشار تطبیق داده می‌شوند. تنظیمات و فایل‌های شما پس از به‌روزرسانی حفظ می‌شوند."
                                            Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,0,10"/>
                                 <CheckBox x:Name="AutoUpdateCheck" Content="بررسی خودکار نسخه جدید هنگام اجرا و هر ۶ ساعت" Click="Setting_Changed"/>
                                 <CheckBox x:Name="AutoDownloadUpdateCheck" Content="دانلود و تأیید خودکار نسخه جدید در پس‌زمینه" Click="Setting_Changed"/>
