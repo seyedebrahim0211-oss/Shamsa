@@ -1,4 +1,4 @@
-﻿using System.IO.Compression;
+using System.IO.Compression;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Speech.AudioFormat;
@@ -20,9 +20,9 @@ internal static class VoiceEngine
     private static readonly object RecognitionGate = new();
     private static Model? _model;
 
-    internal static async Task InstallAsync()
+    internal static async Task InstallAsync(CancellationToken token=default)
     {
-        await InstallGate.WaitAsync();
+        await InstallGate.WaitAsync(token);
         string stage = Path.Combine(Parent, Guid.NewGuid().ToString("N"));
         try
         {
@@ -30,21 +30,21 @@ internal static class VoiceEngine
             Directory.CreateDirectory(stage);
             string archive = Path.Combine(stage, "model.zip");
             using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
-            using var response = await http.GetAsync($"https://alphacephei.com/vosk/models/{ModelName}.zip", HttpCompletionOption.ResponseHeadersRead);
+            using var response = await http.GetAsync($"https://alphacephei.com/vosk/models/{ModelName}.zip", HttpCompletionOption.ResponseHeadersRead,token);
             response.EnsureSuccessStatusCode();
             using (var output = File.Create(archive))
             using (var source = await response.Content.ReadAsStreamAsync())
             {
                 byte[] buffer = new byte[65536];
                 int count;
-                while ((count = await source.ReadAsync(buffer)) > 0)
+                while ((count = await source.ReadAsync(buffer,token)) > 0)
                 {
                     if (output.Length + count > 60L * 1024 * 1024) throw new InvalidDataException("حجم بسته نامعتبر است.");
                     await output.WriteAsync(buffer.AsMemory(0, count));
                 }
             }
             using (var file = File.OpenRead(archive))
-                if (!Convert.ToHexString(await SHA256.HashDataAsync(file)).Equals(Digest, StringComparison.OrdinalIgnoreCase))
+                if (!Convert.ToHexString(await SHA256.HashDataAsync(file,token)).Equals(Digest, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("بستهٔ فارسی تأیید نشد.");
             await Task.Run(() => ZipFile.ExtractToDirectory(archive, stage));
             Directory.Move(Path.Combine(stage, ModelName), Location);

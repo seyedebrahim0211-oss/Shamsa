@@ -133,6 +133,7 @@ internal sealed partial class EventStudio : Window
         PublishPanel();
         int modelStart=body.Children.Count;
         Label("مدل‌ها و توان دستگاه");
+        Row(ToolUi.Button("مرکز مدل‌ها · دریافت و به‌روزرسانی همه",true,(_,_)=>ModelCenter.Open(this,model.Text)));
         var models=ToolUi.Combo(["حذف پس‌زمینه","حذف شیء","گفتار فارسی","مدل محلی انتخابی Ollama"],0,220);
         Row(models,Action("وضعیت و حجم",Inventory),Action("دریافت یا به‌روزرسانی",()=>Manage(models.SelectedIndex,false)),Action("حذف",()=>Manage(models.SelectedIndex,true)),
             ToolUi.Button("مدل‌های ترمیم",false,(_,_)=>PhotoRestoreWindow.Pick()));

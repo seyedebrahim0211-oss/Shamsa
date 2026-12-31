@@ -96,33 +96,36 @@ internal static class PhotoEngine
         var path = Model(erase);
         string url = erase ? "https://huggingface.co/Carve/LaMa-ONNX/resolve/c3c0c9e468934d62e79c329e35d82dd09ff8c444/lama_fp32.onnx"
             : "https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx";
-        string hash = Digest(erase);
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        string tmp = path + Guid.NewGuid().ToString("N");
-        try
-        {
-            using var client = new HttpClient { Timeout = TimeSpan.FromMinutes(30) };
-            using (var dest = File.Create(tmp))
-            {
-                using var input = await client.GetStreamAsync(url, token);
-                byte[] buffer=new byte[81920];
-                int n;
-                while((n=await input.ReadAsync(buffer,token))!=0){
-                    if(dest.Length+n>(erase?208044816:4574861))throw new IOException("حجم مدل با نسخهٔ رسمی مطابقت ندارد.");
-                    await dest.WriteAsync(buffer.AsMemory(0,n),token);
-                }
-                dest.Position = 0;
-                if (Convert.ToHexStringLower(await SHA256.HashDataAsync(dest, token)) != hash)
-                    throw new IOException("فایل مدل معتبر نیست. دوباره دریافت کنید.");
-            }
-            File.Move(tmp, path, true);
-        }
-        finally { File.Delete(tmp); }
+        await downloads.WaitAsync(token);
+        try{
+            if(await Valid(erase,token))return;
+            using var client=new HttpClient{Timeout=Timeout.InfiniteTimeSpan};
+            await ModelTransfer.Fetch(client,new(url,erase?208044816:4574861,Digest(erase)),path+".part",_=>{},token);
+            File.Move(path+".part",path,true);
+        }finally{downloads.Release();}
     }
-
-    // Model input is planar RGB. Keep full-resolution pixels outside the painted area.
-    internal static void Edit(byte[] bgra, int width, int height, byte[]? mask, CancellationToken token)
+    static readonly SemaphoreSlim downloads=new(1), inference=new(1);
+    internal static async Task<bool> Valid(bool erase,CancellationToken token){
+        try{
+            using var input=File.OpenRead(Model(erase));
+            return Convert.ToHexStringLower(await SHA256.HashDataAsync(input,token))==Digest(erase);
+        }catch(IOException){return false;}
+    }
+    static InferenceSession? cached;
+    static (string Path,long Time,long Length) identity;
+    static long used;
+    static readonly System.Threading.Timer release=new(_=>{
+        if(!inference.Wait(0))return;
+        try{if(Environment.TickCount64-used>=90000){cached?.Dispose();cached=null;}}
+        finally{inference.Release();}
+    },null,30000,30000);
+    internal static void Edit(byte[] bgra,int width,int height,byte[]? mask,CancellationToken token)
     {
+        inference.Wait(token);
+        try{Apply(bgra,width,height,mask,token);}
+        finally{used=Environment.TickCount64;inference.Release();}
+    }
+    static void Apply(byte[] bgra,int width,int height,byte[]? mask,CancellationToken token){
         bool erase = mask != null;
         int n = erase ? 512 : 320, size = n*n;
         var image = new DenseTensor<float>(new[] {1,3,n,n});
@@ -138,10 +141,16 @@ internal static class PhotoEngine
             }
         }
         token.ThrowIfCancellationRequested();
-        using var options = new SessionOptions { IntraOpNumThreads = Math.Clamp(Environment.ProcessorCount/2,1,6) };
-        using var verified=File.OpenRead(Model(erase));
-        if(Convert.ToHexStringLower(SHA256.HashData(verified))!=Digest(erase))throw new IOException("مدل معتبر نیست؛ دوباره از مرکز مدل‌ها دریافت کنید.");
-        using var session = new InferenceSession(Model(erase), options);
+        var file=new FileInfo(Model(erase));
+        var key=(file.FullName,file.LastWriteTimeUtc.Ticks,file.Length);
+        if(cached==null||identity!=key){
+            using var verified=file.OpenRead();
+            if(Convert.ToHexStringLower(SHA256.HashData(verified))!=Digest(erase))throw new IOException("مدل معتبر نیست. از مرکز مدل‌ها دوباره دریافت کنید.");
+            cached?.Dispose();cached=null;
+            using var options=new SessionOptions{IntraOpNumThreads=Math.Clamp(Environment.ProcessorCount/2,1,6)};
+            cached=new InferenceSession(file.FullName,options);identity=key;
+        }
+        var session=cached;
         var inputs = new List<NamedOnnxValue> {
             NamedOnnxValue.CreateFromTensor(session.InputMetadata.First(i=>i.Value.Dimensions[1]==3).Key, image)
         };
@@ -200,7 +209,14 @@ internal record PhotoStats(string File, long Area, ulong Hash, double Tone, doub
         img.BeginInit();
         img.CacheOption = BitmapCacheOption.OnLoad;
         img.StreamSource = stream;
-        if(edge>0) img.DecodePixelWidth=edge;
+        if(edge>0){
+            using var header=System.IO.File.OpenRead(file);
+            var frame=BitmapFrame.Create(header,BitmapCreateOptions.DelayCreation,BitmapCacheOption.None);
+            if(Math.Max(frame.PixelWidth,frame.PixelHeight)>edge){
+                if(frame.PixelWidth>=frame.PixelHeight)img.DecodePixelWidth=edge;
+                else img.DecodePixelHeight=edge;
+            }
+        }
         img.EndInit();
         img.Freeze();
         return img;
@@ -220,8 +236,8 @@ internal record PhotoStats(string File, long Area, ulong Hash, double Tone, doub
         using var stream = System.IO.File.OpenRead(file);
         var frame=BitmapFrame.Create(stream,BitmapCreateOptions.DelayCreation,BitmapCacheOption.None);
         long area=(long)frame.PixelWidth*frame.PixelHeight;
-        int target = Math.Max(1,(int)(frame.PixelWidth*Math.Min(1,768d/Math.Max(frame.PixelWidth,frame.PixelHeight))));
-        var image=Read(file,target);
+
+        var image=Read(file,768);
         int w=image.PixelWidth,h=image.PixelHeight;
         if(w<3 || h<3) throw new IOException("ابعاد عکس برای تحلیل کوچک است.");
         var pixels=Pixels(image);
