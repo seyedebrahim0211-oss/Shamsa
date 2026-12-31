@@ -65,3 +65,31 @@ public class StudioReleaseTests
         finally { Directory.Delete(dir, true); }
     }
 }
+
+public class ProductionTests
+{
+    [Fact]
+    public void EventStudioCanOpenEachNewPageWithoutModelsOrNetwork()
+    {
+        DesktopThemeAndClockTests.RunSta(() =>
+        {
+            foreach (var tool in new[] { "پیش‌نویس وردپرس", "تقویم محتوایی", "مدیریت مدل‌ها", "دستیار صوتی", "ویرایش گروهی" })
+            {
+                var window = new Shamsa.Views.EventStudio([], tool);
+                Assert.NotNull(window.Content);
+                window.Close();
+            }
+        });
+    }
+
+    [Fact]
+    public void CalendarUsesSolarNewYearAndLocalModelNamesAreRestricted()
+    {
+        var day = new System.Globalization.PersianCalendar().ToDateTime(1405, 1, 1, 0, 0, 0, 0);
+        Assert.Contains("نوروز", Shamsa.Views.EventStudio.Occasion(day, 0));
+        Assert.Contains("نوروز", Shamsa.Views.EventStudio.Occasion(day, -1));
+        Assert.Equal("qwen3-vl:4b", Shamsa.Views.SmartHub.LocalModel(" qwen3-vl:4b "));
+        foreach (var value in new[] { "", "../model", "https://example.org", "model:cloud", "name\nother" })
+            Assert.Throws<IOException>(() => Shamsa.Views.SmartHub.LocalModel(value));
+    }
+}
