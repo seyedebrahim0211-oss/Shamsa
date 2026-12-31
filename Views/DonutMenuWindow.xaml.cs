@@ -53,6 +53,7 @@ public partial class DonutMenuWindow : Window
     private readonly Stack<DonutFace> _submenus = new();
     private bool _showTools;
     private bool _operations;
+    private DonutItem? _extraAction;
     private DonutFace Operations()
     {
         var items = new List<DonutItem>();
@@ -62,6 +63,7 @@ public partial class DonutMenuWindow : Window
         items.Add(new("📂","در پوشه","reveal","نمایش اولین مورد در اکسپلورر"));
         items.Add(new("＋","افزودن","append","انتخاب فایل‌های بیشتر"));
         items.Add(new("▤","قفسه","shelf","افزودن به قفسه"));
+        if(_extraAction!=null&&!items.Any(i=>i.Action==_extraAction.Action))items.Add(_extraAction);
         return new DonutFace(Files.Count == 1 ? Path.GetFileName(Files[0]) : "عملیات", items);
     }
     private bool _isFlipping;
@@ -276,6 +278,20 @@ public partial class DonutMenuWindow : Window
         var kind = DonutMenuCatalog.Classify(Files);
         _primary = AdaptiveRing.Rank(DonutMenuCatalog.Primary(Files),kind);
         _tools = AdaptiveRing.Rank(DonutMenuCatalog.Tools(Files),kind);
+        _extraAction=null;
+        if(SmartHub.Ring(Files)!=null)
+        {
+            var main=_primary.Items.Where(i=>i.Action!="restore").ToList();
+            var extra=_tools.Items.ToList();
+            if(main.Count>=8){
+                var displaced=main[^1];main.RemoveAt(main.Count-1);
+                if(extra.Count<8)extra.Add(displaced);
+                else _extraAction=displaced;
+            }
+            if(main.Count<8)main.Insert(0,new DonutItem("✦","هوشمند","ai","ابزارهای مرتبط با انتخاب","ai"));
+            _primary=_primary with { Items=main };
+            _tools=_tools with { Items=extra };
+        }
     }
 
     private void ShowAtCursor(Point cursorPx, bool activate)
@@ -582,7 +598,7 @@ public partial class DonutMenuWindow : Window
     private void OpenSubmenu(DonutItem item)
     {
         if (item.Submenu == null) return;
-        var face = DonutMenuCatalog.Submenu(item.Submenu, Files);
+        var face = item.Submenu is "ai" or "ai-edit" ? SmartHub.Ring(Files,item.Submenu) : DonutMenuCatalog.Submenu(item.Submenu, Files);
         if (face == null) return;
         Navigate(() => _submenus.Push(face));
     }
@@ -949,6 +965,7 @@ public partial class DonutMenuWindow : Window
 
     private async Task RunActionAsync(string action, string[] files)
     {
+        if(action.StartsWith("smart:",StringComparison.Ordinal)){HideMenu();SmartHub.Launch(action[6..],files);return;}
         switch (action)
         {
             case "restore":
