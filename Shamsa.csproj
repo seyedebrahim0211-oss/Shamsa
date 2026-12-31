@@ -11,7 +11,7 @@
     <AssemblyName>Shamsa</AssemblyName>
     <RootNamespace>Shamsa</RootNamespace>
     <ApplicationIcon>Assets\Shamsa.ico</ApplicationIcon>
-    <Version>3.20.0</Version>
+    <Version>3.21.0</Version>
     <Authors>Negarkhaneh Contributors</Authors>
     <Product>نگارخانه (Negarkhaneh)</Product>
     <Description>نگارخانه (Negarkhaneh) — شخصی‌سازی کامل ویندوز، محیط دسکتاپ، ضبط صفحه، استودیوی پوشه و پیش‌نمایش هوشمند فایل‌ها</Description>
@@ -55,6 +55,7 @@
 
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.24.4" />
     <PackageReference Include="QRCoder" Version="1.6.0" />
     <PackageReference Include="LibVLCSharp.WPF" Version="3.9.0" />
     <!-- LibVLCSharp's windows10 asset drags in the WinUI Windows App SDK (bootstrapper, MSIX targets).
@@ -71,4 +72,20 @@
     <!-- Offline voice commands through the installed Windows speech recogniser. MIT licence. -->
     <PackageReference Include="System.Speech" Version="10.0.16" />
   </ItemGroup>
+  <!-- Ship the official CLI and attribution files with both Windows packages. -->
+  <Target Name="BundleRePixel" AfterTargets="Publish" Condition="'$(RuntimeIdentifier)' == 'win-x64'">
+    <PropertyGroup>
+      <RPDir>$(IntermediateOutputPath)repixel/</RPDir>
+      <RPName>RePixel-0.6.0-windows-x64</RPName>
+    </PropertyGroup>
+    <DownloadFile SourceUrl="https://github.com/juansebsol/re-pixel/releases/download/v0.6.0/$(RPName)-portable.zip"
+                  DestinationFolder="$(RPDir)" DestinationFileName="official.zip" Condition="!Exists('$(RPDir)official.zip')" />
+    <VerifyFileHash File="$(RPDir)official.zip" Algorithm="SHA256" Hash="14706EF7D6B3E4771E8ABE286B84E4AAD5DDF0B5069B88B462FAFC42AE54C633" />
+    <Unzip SourceFiles="$(RPDir)official.zip" DestinationFolder="$(RPDir)unpacked" />
+    <ItemGroup>
+      <RPFiles Include="$(RPDir)unpacked/$(RPName)/*" Exclude="$(RPDir)unpacked/$(RPName)/repixel.exe" />
+    </ItemGroup>
+    <Copy SourceFiles="@(RPFiles)" DestinationFolder="$(PublishDir)/RePixel" />
+    <Error Condition="!Exists('$(PublishDir)/RePixel/repixel-cli.exe')" Text="Missing RePixel CLI" />
+  </Target>
 </Project>
