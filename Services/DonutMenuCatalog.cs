@@ -1,4 +1,4 @@
-﻿namespace Shamsa.Services;
+namespace Shamsa.Services;
 
 /// <summary>One slice of the radial menu. <see cref="Submenu"/> opens another ring instead of running an action.</summary>
 public sealed record DonutItem(string Icon, string Label, string Action, string Tooltip, string? Submenu = null)
@@ -72,7 +72,9 @@ public static class DonutMenuCatalog
     private static readonly DonutItem Shelf = new("🧺", "قفسه", "shelf", "نگه‌داشتن در قفسهٔ موقت برای کشیدن بعدی");
     private static readonly DonutItem CopyPath = new("📋", "کپی مسیر", "copypath", "کپی مسیر کامل در کلیپ‌بورد");
     private static readonly DonutItem Trim = new("✂", "برش", "trim", "برش دقیق با پیش‌نمایش (فقط یک فایل)");
-    private static readonly DonutItem Share = new("📤", "اشتراک", "share", "آماده برای تلگرام، واتس‌اپ و اینستاگرام", "share");
+    internal static readonly DonutItem Nearby = new("📡", "ارسال محلی", "phone", "انتقال مستقیم با LocalSend، نگارخانه یا کد QR در شبکهٔ محلی");
+    private static readonly DonutItem Share = new("📤", "خروجی مجازی", "share", "ساخت فایل برای ایتا، تلگرام، واتس‌اپ و اینستاگرام بدون ارسال خودکار", "share");
+    private static readonly DonutItem Restore = new("✨", "عکس هوشمند", "restore", "ترمیم، کیفیت، حذف پس‌زمینه و اشیا، جست‌وجو، عکس‌های مشابه و کپشن");
     private static readonly DonutItem Subtitle = new("💬", "زیرنویس", "subtitle", "چسباندن یا افزودن زیرنویس SRT/ASS (فارسی درست نمایش داده می‌شود)", "subtitle");
     private static readonly DonutItem Crop = new("⬚", "کادر", "crop", "برش کادر به ۹:۱۶، ۴:۵، ۱:۱ یا ۱۶:۹", "crop");
     private static readonly DonutItem Speed = new("⏩", "سرعت", "speed", "آهسته یا تند کردن (صدا هم‌زمان تنظیم می‌شود)", "speed");
@@ -95,7 +97,7 @@ public static class DonutMenuCatalog
                 Convert, Compress, Trim, Share,
                 new DonutItem("🎵", "صدا", "audio", "استخراج صدای ویدیو", "audio"),
                 Subtitle,
-                new DonutItem("🎞", "GIF", "gif", "ساخت GIF متحرک"),
+                Nearby,
                 new DonutItem("📸", "عکس فریم", "jpg", "ذخیرهٔ یک فریم شاخص به‌صورت JPG")
             },
             DonutSelection.Image => new[]
@@ -104,8 +106,7 @@ public static class DonutMenuCatalog
                 new DonutItem("📐", "اندازه", "resize", "تغییر ابعاد تصویر", "resize"),
                 Share,
                 new DonutItem("📄", "PDF", "pdf", "ساخت یک PDF از تصاویر (هر تصویر یک صفحه)"),
-                new DonutItem("⟳", "چرخش", "rotate", "چرخش ۹۰ درجه در جهت ساعت"),
-                Ocr, Zip
+                Restore, Ocr, Nearby
             },
             DonutSelection.Gif => new[]
             {
@@ -151,14 +152,14 @@ public static class DonutMenuCatalog
             {
                 Flow, Join, Cover, Crop, Speed, Watermark,
                 new DonutItem("🔇", "بی‌صدا", "mute", "حذف صدای ویدیو (بدون افت کیفیت)"),
-                Shelf, CopyPath, Zip
+                Zip, ZipEach
             },
             DonutSelection.Image => new[]
             {
                 Flow, Crop, Watermark,
                 new DonutItem("◐", "سیاه‌سفید", "gray", "تبدیل به سیاه و سفید"),
                 new DonutItem("🛡", "حذف EXIF", "strip", "پاک کردن اطلاعات دوربین و مکان (GPS) پیش از اشتراک"),
-                ZipEach, Shelf, CopyPath
+                Zip, ZipEach
             },
             DonutSelection.Pdf => new[] { ZipEach, Shelf, CopyPath },
             DonutSelection.Audio => new[] { Flow, ZipEach, Shelf, CopyPath },
@@ -189,7 +190,7 @@ public static class DonutMenuCatalog
                 break;
 
             case "share":
-                title = "اشتراک در";
+                title = "خروجی مجازی";
                 items = new[]
                 {
                     Preset("✈", "تلگرام", "compress:tg", "۷۲۰p با کیفیت خوب؛ عکس JPG تا ۱۲۸۰ پیکسل"),
@@ -225,7 +226,7 @@ public static class DonutMenuCatalog
                     Preset("⬛", "۱:۱", "crop:11", "مربع"),
                     Preset("🖥", "۱۶:۹", "crop:169", "افقی برای یوتیوب و نمایشگر")
                 };
-                if (s == DonutSelection.Video) items = [.. items, new DonutItem("⟳", "چرخش", "rotate", "چرخش ۹۰ درجه در جهت ساعت")];
+                if (s is DonutSelection.Video or DonutSelection.Image) items = [.. items, new DonutItem("⟳", "چرخش", "rotate", "چرخش ۹۰ درجه در جهت ساعت")];
                 break;
 
             case "flow":
@@ -466,6 +467,8 @@ public static class DonutMenuCatalog
         }
         return item.Action switch
         {
+            "phone" => files.Count > 0 && files.All(File.Exists),
+            "restore" => files.Count > 0 && files.All(RePixel.Supports),
             "shelf" or "copypath" or "zip" => files.Count > 0,
             "zipeach" => files.Count > 1 || files.Any(Directory.Exists),
             _ => ConverterService.IsApplicable(files, item.Action)
