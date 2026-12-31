@@ -993,6 +993,7 @@ public sealed class MainHubWindow : Window
         root.Children.Add(quickTitle);
         var quick = new WrapPanel { Margin = new Thickness(0, 0, 0, 14) };
         quick.Children.Add(ActionButton("اسکرین‌شات", "\uE722", () => RecorderFeature.TakeScreenshot(), "AccentButton"));
+        quick.Children.Add(ActionButton("گزارشگر مراسم و تولید محتوا", "\uE768", () => new EventStudio().Show(), "AccentButton"));
         quick.Children.Add(ActionButton("استودیوی هوشمند عکس", "\uE790", PhotoStudio.Pick));
         quick.Children.Add(ActionButton("ارسال محلی · LocalSend", "\uE8EA", PhoneWindow.Pick));
         quick.Children.Add(ActionButton("دریافت از گوشی", "\uE896", PhoneWindow.Receive));
