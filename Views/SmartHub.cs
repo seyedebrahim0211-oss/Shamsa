@@ -12,7 +12,7 @@ internal static class SmartHub
 {
     internal static readonly string[] Photos=["بررسی کیفیت","عکس‌های مشابه","احیای عکس","احیای گروهی","حذف شیء","حذف پس‌زمینه","جست‌وجوی معنایی","کپشن فارسی"];
     internal static readonly string[] Modes=["افزایش وضوح","ترمیم چهره","کاهش خش","رنگی کردن","بازسازی جزئیات"];
-    internal static readonly string[] Events=["گزارش کامل مراسم","تیتر هوشمند","پوستر","کلیپ عکس‌ها","پیاده‌سازی سخنرانی","خلاصه و خبر","ویرایش گروهی","محو حساس","نام‌گذاری محتوایی","آرشیو رویداد و تاریخ","جست‌وجو در محتوا","پیش‌نمایش و ارسال متن","مدیریت مدل‌ها"];
+    internal static readonly string[] Events=["گزارش کامل مراسم","تیتر هوشمند","پوستر","کلیپ عکس‌ها","پیاده‌سازی سخنرانی","خلاصه و خبر","ویرایش گروهی","محو حساس","نام‌گذاری محتوایی","آرشیو رویداد و تاریخ","جست‌وجو در محتوا","پیش‌نمایش و ارسال متن","مدیریت مدل‌ها","پیش‌نویس وردپرس","زیرنویس متحرک","طرح مذهبی","تقویم محتوایی","دستیار صوتی","ذخیرهٔ پروژه"];
     static readonly string[] All=[..Photos,..Modes,..Events];
     static readonly string Config=Path.Combine(AppPaths.DataDir,"ai-keys.json");
     static readonly Dictionary<string,int> Keys=new();
@@ -23,12 +23,12 @@ internal static class SmartHub
         try{
             if(!File.Exists(Config))return;
             foreach(var pair in JsonSerializer.Deserialize<Dictionary<string,int>>(File.ReadAllText(Config))??new())
-                if(All.Contains(pair.Key)&&pair.Value is >=65 and <=90 && Bind(pair.Key,pair.Value))Keys[pair.Key]=pair.Value;
+                if(All.Contains(pair.Key)&&pair.Value is >=65 and <=100 && Bind(pair.Key,pair.Value))Keys[pair.Key]=pair.Value;
         }catch(Exception e){AppLog.Warn("AI keys: "+e.Message);}
     }
     static bool Bind(string name,int key)
     {
-        var binding=new HotkeyBinding("ai."+Array.IndexOf(All,name),"خدمات هوشمند",name,3,key);
+        var binding=new HotkeyBinding("ai."+Array.IndexOf(All,name),"خدمات هوشمند",name,3,key>90?key-91+48:key);
         return HotkeyRegistry.Register(binding,()=>Application.Current.Dispatcher.InvokeAsync(async()=>{
             try{Launch(name,selected==null?[]:await selected());}catch(Exception e){Notifier.Show(e.Message);}
         })) is HotkeyResult.Ok or HotkeyResult.Disabled;
@@ -39,9 +39,9 @@ internal static class SmartHub
         ToolUi.Style(w);
         var panel=new StackPanel{Margin=new Thickness(18)};
         w.Content=new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
-        panel.Children.Add(ToolUi.Label("کلید دلخواه را انتخاب کنید. میان‌بر سراسری با Ctrl + Alt کار می‌کند و ابزار را برای انتخاب فعلی باز می‌کند.",14,ToolUi.Gold));
+        panel.Children.Add(ToolUi.Label("حرف یا عدد دلخواه را انتخاب کنید. میان‌بر سراسری با Ctrl + Alt کار می‌کند و ابزار را برای انتخاب فعلی باز می‌کند.",14,ToolUi.Gold));
         foreach(var name in All){
-            var box=ToolUi.Combo(["غیرفعال",..Enumerable.Range(65,26).Select(k=>"Ctrl + Alt + "+(char)k)],Math.Max(0,Keys.GetValueOrDefault(name)-64),165);
+            var box=ToolUi.Combo(["غیرفعال",..Enumerable.Range(65,36).Select(k=>"Ctrl + Alt + "+(k<=90?(char)k:(char)(k-91+48)))],Math.Max(0,Keys.GetValueOrDefault(name)-64),165);
             box.FlowDirection=FlowDirection.LeftToRight;
             bool changing=false;
             box.SelectionChanged+=(_,_)=>{
@@ -73,14 +73,14 @@ internal static class SmartHub
         void Add(string glyph,string label,string service)=>items.Add(new(glyph,label,"smart:"+service,service));
         if(page=="ai-edit"){
             Add("✦","حذف شیء",Photos[4]);Add("◧","پس‌زمینه",Photos[5]);Add("▣","حریم خصوصی",Events[7]);
-            Add("▤","گروهی",Events[6]);Add("▥","پوستر",Events[2]);Add("▶","کلیپ",Events[3]);Add("⌕","جست‌وجو",Photos[6]);Add("✎","نام‌گذاری",Events[8]);
+            Add("▤","گروهی",Events[6]);Add("▥","طرح مذهبی",Events[15]);Add("▶","کلیپ",Events[3]);Add("⌕","جست‌وجو",Photos[6]);Add("✎","نام‌گذاری",Events[8]);
         }else{
             if(photo){Add("✦","احیا",Photos[2]);Add("◉","کیفیت",Photos[0]);Add("✎","کپشن",Photos[7]);items.Add(new("☷","ویرایش","ai-edit","ویرایش، کلیپ، حریم خصوصی و جست‌وجو","ai-edit"));}
-            if(video||sound)Add("♬","گفتار",Events[4]);
+            if(video||sound){Add("♬","گفتار",Events[4]);if(!photo)Add("▤","زیرنویس",Events[14]);}
             if(video||photo)Add("▤","گزارش",Events[0]);
             if(photo&&!video&&!sound)Add("▦","مشابه",Photos[1]);
             Add("⌕","متن‌یابی",Events[10]);
-            if(!photo)Add("✎","نام‌گذاری",Events[8]);
+            if(!photo){Add("✎","نام‌گذاری",Events[8]);Add("◉","دستیار",Events[17]);}
             Add("▥","آرشیو",Events[9]);
         }
         return new DonutFace("هوشمند",items.Take(8).ToList(),page);
