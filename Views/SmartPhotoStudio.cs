@@ -30,14 +30,14 @@ internal sealed class PhotoRestoreWindow : Window
         if (picker.ShowDialog() == true) Open(picker.FileNames);
     }
 
-    public static void Open(string[] files)
+    public static void Open(string[] files,int mode=0)
     {
         if (files.Length == 0 || !files.All(RePixel.Supports))
         {
             Notifier.Show("عکس در دسترس نیست یا قالب آن پشتیبانی نمی‌شود.");
             return;
         }
-        new PhotoRestoreWindow(files).Show();
+        var w=new PhotoRestoreWindow(files);w._mode.SelectedIndex=mode;w.Show();
     }
 
     private PhotoRestoreWindow(string[] files)
@@ -76,7 +76,7 @@ internal sealed class PhotoRestoreWindow : Window
             if (Mode is PhotoMode.Color or PhotoMode.Dust or PhotoMode.Detail)
                 _hint.Text += " حداقل ۱۶ گیگابایت رم و ۴ گیگابایت حافظهٔ اختصاصی گرافیک لازم است.";
             _status.Text = File.Exists(_cli) ? "مدل‌های مورد نیاز  ·  " + string.Join(" + ", RePixel.Models(Mode))
-                : "ابتدا RePixel نسخهٔ ۰٫۶٫۰ را نصب کنید یا فایل اجرایی نسخهٔ پرتابل را انتخاب کنید.";
+                : "موتور همراه برنامه پیدا نشد. بستهٔ کامل را دوباره نصب کنید.";
         }
         _scale.SelectionChanged += (_, _) =>
         {
@@ -85,17 +85,7 @@ internal sealed class PhotoRestoreWindow : Window
         _mode.SelectionChanged += (_, _) => Refresh();
         Refresh();
         var setup = new WrapPanel { Margin = new Thickness(0, 12, 0, 12) };
-        setup.Children.Add(ToolUi.Button("دریافت RePixel", false, (_, _) => ShellActions.OpenPath(RePixel.Release)));
-        setup.Children.Add(ToolUi.Button("انتخاب موتور", false, (_, _) =>
-        {
-            var picker = new OpenFileDialog { Title = "فایل رسمی repixel-cli.exe را انتخاب کنید", Filter = "RePixel|repixel-cli.exe" };
-            if (picker.ShowDialog(this) == true && string.Equals(picker.SafeFileName, "repixel-cli.exe", StringComparison.OrdinalIgnoreCase))
-            {
-                _cli = picker.FileName;
-                Refresh();
-            }
-        }));
-        setup.Children.Add(ToolUi.Button("دریافت مدل", false, async (_, _) => await StartAsync(true)));
+        setup.Children.Add(ToolUi.Button("دریافت یا به‌روزرسانی مدل", false, async (_, _) => await StartAsync(true)));
         _controls.Children.Add(setup);
         _controls.Children.Add(ToolUi.Label("اگر مدل را قبلاً در RePixel دریافت کرده‌اید، مستقیماً پردازش را شروع کنید. عکس‌ها روی همین رایانه پردازش می‌شوند.", 12, ToolUi.Muted));
         _controls.Children.Add(ToolUi.Button("شروع پردازش", true, async (_, _) => await StartAsync(false)));
@@ -131,7 +121,7 @@ internal sealed class PhotoRestoreWindow : Window
     private async Task StartAsync(bool install)
     {
         string cli = _cli;
-        if (!File.Exists(cli)) { _status.Text = "موتور پیدا نشد. RePixel را نصب یا مسیر repixel-cli.exe را انتخاب کنید."; return; }
+        if (!File.Exists(cli)) { _status.Text = "موتور پیدا نشد. بستهٔ کامل نگارخانه را دوباره نصب کنید."; return; }
         using var job = new CancellationTokenSource();
         _job = job;
         _controls.IsEnabled = false;
@@ -139,6 +129,9 @@ internal sealed class PhotoRestoreWindow : Window
         int done = 0;
         try
         {
+            using var engine=File.OpenRead(cli);
+            if(Convert.ToHexStringLower(await System.Security.Cryptography.SHA256.HashDataAsync(engine,job.Token))!="692c9e473fe6ff9f37a43dec84199789a5b887a0081b2f60700f1a537027ff32")
+                throw new IOException("موتور با نسخهٔ رسمی همراه برنامه مطابقت ندارد. برنامه را از بخش به‌روزرسانی ترمیم کنید.");
             if (install)
             {
                 foreach (var model in RePixel.Models(Mode))
@@ -163,7 +156,17 @@ internal sealed class PhotoRestoreWindow : Window
                 var staging=Directory.CreateTempSubdirectory("Shamsa-photo-");
                 try
                 {
-                    await RePixel.RunAsync(cli, [.. args, "--out", staging.FullName], job.Token);
+                    try{await RePixel.RunAsync(cli, [.. args, "--out", staging.FullName], job.Token);}
+                    catch(IOException e) when(e.Message.Contains("model",StringComparison.OrdinalIgnoreCase)){
+                        if(MessageBox.Show(this,"مدل آماده نیست. شرایط دریافت و به‌روزرسانی را بررسی می‌کنید؟","مدل ترمیم",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)throw;
+                        foreach(var m in RePixel.Models(Mode)){
+                            var terms=await RePixel.RunAsync(cli,["models","terms",m],job.Token);
+                            if(string.IsNullOrWhiteSpace(terms)||!ConfirmDownload(m,terms))throw new OperationCanceledException();
+                            _status.Text="دریافت "+m;
+                            await RePixel.RunAsync(cli,["models","download",m,"--accept-terms"],job.Token);
+                        }
+                        await RePixel.RunAsync(cli,[..args,"--out",staging.FullName],job.Token);
+                    }
                     job.Token.ThrowIfCancellationRequested();
                     string preview=Directory.EnumerateFiles(staging.FullName,"*.png").Single();
                     if(PhotoPreview.Save(this,file,preview))done++;
@@ -272,7 +275,7 @@ internal static class PhotoPreview
     {
         if(!File.Exists(PhotoEngine.Model(erase)))
         {
-            string model=erase?"LaMa · ۲۰۸ مگابایت از Hugging Face":"U²-Net کوچک · ۵ مگابایت از GitHub";
+            string model=erase?"LaMa · ۲۰۸ مگابایت از Hugging Face":"U²-Net کوچک · ۵ مگابایت از سرور مدل";
             if(MessageBox.Show(owner,model+"\nمدل برای پردازش محلی دریافت شود؟","دریافت مدل",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return false;
             await PhotoEngine.Fetch(erase,token);
         }
@@ -317,9 +320,9 @@ internal sealed class PhotoStudio : Window
     }
     private string? Selected=>(_list.SelectedItem as Row)?.File;
     internal static void Pick()=>new PhotoStudio([]).Show();
-    internal static void Open(string[] files)=>new PhotoStudio(files).Show();
+    internal static void Open(string[] files,string tool="")=>new PhotoStudio(files,tool).Show();
 
-    private PhotoStudio(string[] files)
+    private PhotoStudio(string[] files,string tool="")
     {
         ToolUi.Style(this);
         Title="استودیوی هوشمند عکس · نگارخانه";
@@ -341,6 +344,7 @@ internal sealed class PhotoStudio : Window
             _tools.Children.Add(line);
             return line;
         }
+        _tools.Children.Add(ToolUi.Label("استودیوی عکس",22,ToolUi.Gold,FontWeights.Bold));
         var top=Line();
         top.Children.Add(ToolUi.Button("انتخاب عکس‌ها",true,(_,_)=>{
             var dlg=new Microsoft.Win32.OpenFileDialog { Multiselect=true,Filter="عکس|*.jpg;*.jpeg;*.png;*.tiff;*.tif;*.webp" };
@@ -356,8 +360,12 @@ internal sealed class PhotoStudio : Window
             });
         }));
         top.Children.Add(ToolUi.Button("همهٔ عکس‌ها",false,(_,_)=>Set(_files)));
-        top.Children.Add(ToolUi.Button("بررسی کیفیت",false,async (_,_)=>await Analyze(false)));
-        top.Children.Add(ToolUi.Button("عکس‌های مشابه",false,async (_,_)=>await Analyze(true)));
+        top.Children.Add(ToolUi.Button("میان‌برها",false,(_,_)=>SmartHub.Shortcuts(this)));
+        top.Children.Add(ToolUi.Button("مدل‌ها",false,(_,_)=>SmartHub.Launch("مدیریت مدل‌ها",[])));
+        var nav=Line();
+        var inspect=Line();
+        inspect.Children.Add(ToolUi.Button("بررسی کیفیت",false,async (_,_)=>await Analyze(false)));
+        inspect.Children.Add(ToolUi.Button("عکس‌های مشابه",false,async (_,_)=>await Analyze(true)));
         var edit=Line();
         edit.Children.Add(ToolUi.Button("احیای عکس",true,(_,_)=>{if(Selected is string f)PhotoRestoreWindow.Open([f]);}));
         edit.Children.Add(ToolUi.Button("احیای گروهی",false,(_,_)=>PhotoRestoreWindow.Open(_files)));
@@ -369,9 +377,10 @@ internal sealed class PhotoStudio : Window
                 });
             }));
         edit.Children.Add(ToolUi.Button("نمایش در پوشه",false,(_,_)=>{if(Selected is string f)ShellActions.RevealInExplorer(f);}));
-        _tools.Children.Add(ToolUi.Label("جست‌وجو و کپشن به Ollama و مدل بینایی نصب‌شده نیاز دارند. برای نصب مدل در ترمینال بنویسید  ollama pull qwen3-vl:4b",12,ToolUi.Muted));
+        var help=ToolUi.Label("موضوع جست‌وجو را بنویسید یا یک عکس برای کپشن انتخاب کنید. اگر مدل آماده نباشد راه‌اندازی پیشنهاد می‌شود.",12,ToolUi.Muted);
+        _tools.Children.Add(help);
         var vision=Line();
-        vision.Children.Add(ToolUi.Button("دریافت Ollama",false,(_,_)=>ShellActions.OpenPath("https://ollama.com/download/windows")));
+        vision.Children.Add(ToolUi.Label("مدل محلی  "));
         _model.FlowDirection=FlowDirection.LeftToRight;
         vision.Children.Add(_model);
         _query.ToolTip="مثلاً عکس‌های مراسم محرم";
@@ -379,6 +388,7 @@ internal sealed class PhotoStudio : Window
         vision.Children.Add(ToolUi.Button("جست‌وجوی معنایی",true,async (_,_)=>await Search()));
         vision.Children.Add(ToolUi.Button("کپشن فارسی",false,async (_,_)=>{
             if(Selected is string f)await Run(async token=>{
+                await SmartHub.Prepare(this,_model.Text,token,x=>_status.Text=x);
                 _status.Text="در حال نوشتن کپشن…";
                 _caption.Text=await LocalVision.Ask(f,_model.Text.Trim(),"",token);
                 _status.Text="کپشن را پیش از انتشار بازبینی کنید.";
@@ -399,6 +409,16 @@ internal sealed class PhotoStudio : Window
         };
         Closing+=(_,e)=>{if(_job!=null){e.Cancel=true;_job.Cancel();}};
         Set(files);
+        void Page(int index){
+            inspect.Visibility=index==0?Visibility.Visible:Visibility.Collapsed;
+            edit.Visibility=index==1?Visibility.Visible:Visibility.Collapsed;
+            help.Visibility=vision.Visibility=caption.Visibility=index==2?Visibility.Visible:Visibility.Collapsed;
+            for(int i=0;i<nav.Children.Count;i++)((Button)nav.Children[i]).Background=i==index?ToolUi.Accent:ToolUi.SurfaceHi;
+        }
+        foreach(var (label,index) in new[]{("تحلیل و مقایسه",0),("ویرایش و ترمیم",1),("جست‌وجو و کپشن",2)})
+            nav.Children.Add(ToolUi.Button(label,false,(_,_)=>Page(index)));
+        Page(Array.IndexOf(SmartHub.Photos,tool) switch { >=6=>2,>=2=>1,_=>0 });
+        if(tool.Length>0)SmartHub.FocusTool(this,_tools,tool);
     }
 
     private void Set(string[] files)
@@ -458,6 +478,7 @@ internal sealed class PhotoStudio : Window
     private Task Search()=>Run(async token=>{
         string query=_query.Text.Trim();
         if(query.Length==0){_status.Text="موضوعی مانند «مراسم محرم» بنویسید.";return;}
+        await SmartHub.Prepare(this,_model.Text,token,x=>_status.Text=x);
         var rows=new List<(int Score,Row Item)>();
         int index=0,skipped=0;
         foreach(var f in _files)
