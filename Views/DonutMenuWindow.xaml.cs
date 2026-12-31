@@ -57,7 +57,7 @@ public partial class DonutMenuWindow : Window
     {
         var items = new List<DonutItem>();
         if (Files.All(File.Exists))
-            items.Add(new("📱","به گوشی","phone","ارسال به گوشی با QR در شبکهٔ محلی"));
+            items.Add(DonutMenuCatalog.Nearby);
         items.Add(new("⧉","کپی مسیر","copypath","کپی مسیر انتخاب‌ها"));
         items.Add(new("📂","در پوشه","reveal","نمایش اولین مورد در اکسپلورر"));
         items.Add(new("＋","افزودن","append","انتخاب فایل‌های بیشتر"));
@@ -179,6 +179,8 @@ public partial class DonutMenuWindow : Window
         if (BorderCache.TryGetValue(key, out var cached)) return cached;
         string hex = key switch
         {
+            "restore" => "#C4B5FD",
+            "phone" => "#38BDF8",
             "sub:compress" or "sub:compress-more" or "compress" or "zipeach" or "sub:share" => "#CC34D399",
             "sub:convert" or "mp4" or "mkv" or "webm" or "mov" or "gif" or "sub:speed" or "speed" or "join" => "#CC2DD4BF",
             "sub:audio" or "mp3" or "wav" or "m4a" or "flac" or "opus" or "normalize" or "silence" => "#CCFBBF24",
@@ -271,8 +273,9 @@ public partial class DonutMenuWindow : Window
 
     private void RebuildFaces()
     {
-        _primary = DonutMenuCatalog.Primary(Files);
-        _tools = DonutMenuCatalog.Tools(Files);
+        var kind = DonutMenuCatalog.Classify(Files);
+        _primary = AdaptiveRing.Rank(DonutMenuCatalog.Primary(Files),kind);
+        _tools = AdaptiveRing.Rank(DonutMenuCatalog.Tools(Files),kind);
     }
 
     private void ShowAtCursor(Point cursorPx, bool activate)
@@ -493,7 +496,7 @@ public partial class DonutMenuWindow : Window
     {
         if (IsLauncherMode) { CenterHint.Text = "Tab · بعدی"; return; }
         if (_submenus.Count > 0) CenterHint.Text = "وسط ⟵ بازگشت";
-        else if (IsInteractiveClickMode) CenterHint.Text = _operations ? "Tab · بازگشت" : "Alt · به گوشی";
+        else if (IsInteractiveClickMode) CenterHint.Text = _operations ? "Tab · بازگشت" : "Alt · عملیات";
         else CenterHint.Text = IsInteractiveClickMode ? "۱ تا " + ToFa(_slices.Count == 0 ? CurrentFace.Items.Count : _slices.Count) + " انتخاب" : string.Empty;
     }
 
@@ -903,6 +906,8 @@ public partial class DonutMenuWindow : Window
         }
 
         if (files == null || files.Length == 0) return;
+        if (_submenus.Count == 0 && !_operations)
+            AdaptiveRing.Record(DonutMenuCatalog.Classify(files),item.Action);
 
         if (item.IsSubmenu)
         {
@@ -946,6 +951,10 @@ public partial class DonutMenuWindow : Window
     {
         switch (action)
         {
+            case "restore":
+                HideMenu();
+                PhotoStudio.Open(files);
+                return;
             case "phone":
                 HideMenu();
                 PhoneWindow.Open(files);
