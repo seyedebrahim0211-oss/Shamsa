@@ -89,13 +89,14 @@ internal static class PhotoEngine
 {
     internal static string Model(bool erase) => Path.Combine(AppPaths.DataDir, "Models", erase ? "lama_fp32.onnx" : "u2netp.onnx");
 
+        static string Digest(bool erase) => erase ? "1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6"
+            : "309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8";
     internal static async Task Fetch(bool erase, CancellationToken token)
     {
         var path = Model(erase);
         string url = erase ? "https://huggingface.co/Carve/LaMa-ONNX/resolve/c3c0c9e468934d62e79c329e35d82dd09ff8c444/lama_fp32.onnx"
             : "https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx";
-        string hash = erase ? "1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6"
-            : "309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8";
+        string hash = Digest(erase);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         string tmp = path + Guid.NewGuid().ToString("N");
         try
@@ -104,7 +105,12 @@ internal static class PhotoEngine
             using (var dest = File.Create(tmp))
             {
                 using var input = await client.GetStreamAsync(url, token);
-                await input.CopyToAsync(dest, token);
+                byte[] buffer=new byte[81920];
+                int n;
+                while((n=await input.ReadAsync(buffer,token))!=0){
+                    if(dest.Length+n>(erase?208044816:4574861))throw new IOException("حجم مدل با نسخهٔ رسمی مطابقت ندارد.");
+                    await dest.WriteAsync(buffer.AsMemory(0,n),token);
+                }
                 dest.Position = 0;
                 if (Convert.ToHexStringLower(await SHA256.HashDataAsync(dest, token)) != hash)
                     throw new IOException("فایل مدل معتبر نیست. دوباره دریافت کنید.");
@@ -133,6 +139,8 @@ internal static class PhotoEngine
         }
         token.ThrowIfCancellationRequested();
         using var options = new SessionOptions { IntraOpNumThreads = Math.Clamp(Environment.ProcessorCount/2,1,6) };
+        using var verified=File.OpenRead(Model(erase));
+        if(Convert.ToHexStringLower(SHA256.HashData(verified))!=Digest(erase))throw new IOException("مدل معتبر نیست؛ دوباره از مرکز مدل‌ها دریافت کنید.");
         using var session = new InferenceSession(Model(erase), options);
         var inputs = new List<NamedOnnxValue> {
             NamedOnnxValue.CreateFromTensor(session.InputMetadata.First(i=>i.Value.Dimensions[1]==3).Key, image)

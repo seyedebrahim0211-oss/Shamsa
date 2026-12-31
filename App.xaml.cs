@@ -32,6 +32,8 @@ public partial class App : Application
     private FolderPreviewWindow? _folderWindow;
     private DispatcherTimer? _idleInstallTimer;
     private bool _installingUpdate;
+    private bool _updateBalloon;
+    private string? _announced;
     private DonutMenuWindow? _donutWindow;
     private DropShelfWindow? _shelfWindow;
     private ToolsDashboardWindow? _dashboardWindow;
@@ -140,6 +142,7 @@ public partial class App : Application
         SetupTrayIcon();
         ApplySettings();
         InitializeFeatures();
+        SmartHub.Init(()=>_hoverWorker.RunAsync(()=>_hoverService.GetTargetFilesForShortcut()));
         QuickPanel.Shelf = () => _shelfWindow?.ShowShelf();
         QuickPanel.StartReminders();
 
@@ -202,6 +205,12 @@ public partial class App : Application
             var release = await UpdateService.CheckAsync();
             if (release == null) return;
             if (release.Version.ToString(3) == SettingsService.Current.SkippedUpdateVersion) return;
+            if (_announced != release.Tag)
+            {
+                ShowNotification($"نسخهٔ {release.Tag} نگارخانه آماده است. برای مشاهده و نصب کلیک کنید.");
+                _updateBalloon = true;
+                _announced = release.Tag;
+            }
             if (SettingsService.Current.AutoDownloadUpdates)
             {
                 try
@@ -217,7 +226,7 @@ public partial class App : Application
                     ShowNotification($"نسخه {release.Version} منتشر شده؛ دانلود خودکار ناموفق بود. از تنظیمات بررسی کنید.");
                 }
             }
-            else ShowNotification($"نسخه جدید نگارخانه {release.Version} آماده است؛ برای نصب به تنظیمات بروید.");
+            if (SettingsService.Current.AutoDownloadUpdates) _updateBalloon = true;
             _dashboardWindow?.RefreshUpdateStatus();
         }
         catch (Exception ex)
@@ -254,6 +263,7 @@ public partial class App : Application
     }
 
     private bool IsAppBusy() =>
+        Windows.OfType<Window>().Any(w=>w is PhotoStudio or PhotoRestoreWindow or EventStudio) ||
         (_donutWindow?.IsShowingProgress ?? false) || (_donutWindow?.IsVisible ?? false) || FeatureBusy() || JobQueue.IsBusy;
 
     // ------------------------------------------------------------------ forwarded command lines (Explorer verbs)
@@ -448,6 +458,7 @@ public partial class App : Application
     private void ShowNotification(string message, string? revealPath = null)
     {
         if (_trayIcon == null) return;
+        _updateBalloon = false;
         _balloonRevealPath = revealPath;
         string text = message.Length > 250 ? message[..247] + "..." : message;
         _trayIcon.ShowBalloonTip(3500, "نگارخانه", text, Forms.ToolTipIcon.Info);
@@ -528,6 +539,7 @@ public partial class App : Application
         };
         _trayIcon.BalloonTipClicked += (_, _) =>
         {
+            if (_updateBalloon) { OpenHub("settings"); return; }
             if (!string.IsNullOrEmpty(_balloonRevealPath)) ShellActions.RevealInExplorer(_balloonRevealPath);
         };
     }

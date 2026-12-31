@@ -1482,7 +1482,7 @@ public partial class ToolsDashboardWindow : Window
     private async void CheckUpdate_Click(object sender, RoutedEventArgs e)
     {
         CheckUpdateBtn.IsEnabled = false;
-        UpdateStatusText.Text = "در حال بررسی GitHub Releases…";
+        UpdateStatusText.Text = "در حال بررسی نسخهٔ جدید…";
         try
         {
             var release = await UpdateService.CheckAsync(force: true);

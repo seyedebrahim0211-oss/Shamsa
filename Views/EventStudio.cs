@@ -12,7 +12,7 @@ using Shamsa.Services;
 
 namespace Shamsa.Views;
 
-internal sealed class EventStudio : Window
+internal sealed partial class EventStudio : Window
 {
     private readonly TextBox title=ToolUi.Input("",300), details=ToolUi.Input(), query=ToolUi.Input("",240),
         model=ToolUi.Input("qwen3-vl:4b",170), channel=ToolUi.Input("",200), result=ToolUi.Input();
@@ -63,14 +63,26 @@ internal sealed class EventStudio : Window
         if(job!=null)return;
         using var cts=new CancellationTokenSource();job=cts;
         body.IsEnabled=false;stop.IsEnabled=true;status.Text="در حال پردازش…";
-        try{await run();if(status.Text=="در حال پردازش…")status.Text="انجام شد.";}
+        try{
+            if(text is "گزارش کامل مراسم" or "تیتر هوشمند" or "خلاصه و خبر" or "محو حساس" or "نام‌گذاری محتوایی" || text=="آرشیو رویداد و تاریخ"&&string.IsNullOrWhiteSpace(title.Text))
+                await SmartHub.Prepare(this,model.Text,Token,x=>status.Text=x);
+            if(text is "پیاده‌سازی سخنرانی" or "جست‌وجو در محتوا" or "نام‌گذاری محتوایی" or "گزارش کامل مراسم" or "آرشیو رویداد و تاریخ" or "کلیپ عکس‌ها"){
+                bool media=files.Any(f=>Kind(f) is FileKind.Video or FileKind.Audio);
+                if((media||text is "کلیپ عکس‌ها" or "گزارش کامل مراسم")&&!FfmpegManager.IsAvailable()){
+                    if(!Confirm("پردازش صوت یا کلیپ به FFmpeg نیاز دارد. دریافت شود؟"))throw new OperationCanceledException();
+                    var d=await FfmpegManager.DownloadFfmpegAsync(null,Token);if(!d.Success)throw new IOException(d.Message);
+                }
+                if(media&&!AutoSubtitle.Installed&&text!="کلیپ عکس‌ها"&&Confirm("برای پیاده‌سازی صدای فایل‌ها مدل فارسی دریافت شود؟"))
+                    await AutoSubtitle.InstallAsync();
+            }
+            await run();if(status.Text=="در حال پردازش…")status.Text="انجام شد.";}
         catch(OperationCanceledException){status.Text="عملیات متوقف شد.";}
         catch(HttpRequestException){status.Text="ارتباط برقرار نشد. اینترنت یا اجرای Ollama را بررسی کنید.";}
         catch(Exception ex){status.Text=ex.Message;}
         finally{body.IsEnabled=true;stop.IsEnabled=false;job=null;}
     });
     private bool Confirm(string message)=>MessageBox.Show(this,message,"نگارخانه",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes;
-    internal EventStudio()
+    internal EventStudio(string[]? initial=null,string tool="")
     {
         ToolUi.Style(this);Title="گزارشگر مراسم و تولید محتوا";Width=960;Height=830;MinWidth=650;MinHeight=500;
         var root=new DockPanel{Margin=new Thickness(20)};Content=root;
@@ -78,7 +90,11 @@ internal sealed class EventStudio : Window
         stop.IsEnabled=false;stop.Click+=(_,_)=>job?.Cancel();footer.Children.Add(stop);footer.Children.Add(status);
         root.Children.Add(new ScrollViewer{Content=body,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
         Closing+=(_,e)=>{if(job!=null){e.Cancel=true;job.Cancel();}};
-        Label("۱  ·  منابع مراسم و اطلاعات تأییدشده");
+        body.Children.Add(ToolUi.Label("استودیوی تولید محتوا",23,ToolUi.Gold,FontWeights.Bold));
+        var nav=new WrapPanel{Margin=new Thickness(0,10,0,8)};
+        body.Children.Add(nav);
+        var guide=ToolUi.Label("",13,ToolUi.AccentHi);
+        body.Children.Add(ToolUi.Card(guide));
         Row(ToolUi.Button("انتخاب فایل‌ها",true,(_,_)=>{
             var d=new OpenFileDialog{Multiselect=true};if(d.ShowDialog(this)==true)SetFiles(d.FileNames);
         }),Action("انتخاب پوشه",async()=>{
@@ -92,6 +108,7 @@ internal sealed class EventStudio : Window
         }),Action("پوشهٔ خروجی",()=>{ShellActions.OpenPath(Output());return Task.CompletedTask;}));
         body.Children.Add(list);
         list.MouseDoubleClick+=(_,_)=>{if(list.SelectedItem is string f)ShellActions.RevealInExplorer(f);};
+        int eventStart=body.Children.Count;
         Row(ToolUi.Label("عنوان مراسم  "),title,ToolUi.Label("  قالب پوستر  "),theme,ToolUi.Label("  مدل محلی  "),model);
         details.Height=58;details.TextWrapping=TextWrapping.Wrap;details.AcceptsReturn=true;
         Label("تاریخ، مکان و توضیحات برای پوستر و خبر");body.Children.Add(details);
@@ -99,20 +116,62 @@ internal sealed class EventStudio : Window
             string? photo=list.SelectedItem as string;
             title.Text=await Generate("یک تیتر فارسی کوتاه حداکثر هشت کلمه برای پوستر "+theme.SelectedItem+" پیشنهاد کن. فقط تیتر، بدون حدس نام و تاریخ. "+details.Text,photo!=null&&RePixel.Supports(photo)?photo:null);
         }),Action("پوستر",Poster),Action("کلیپ عکس‌ها",()=>MakeClip(Photos())),Action("پیاده‌سازی سخنرانی",Transcribe),Action("خلاصه و خبر",News));
-        Label("۲  ·  تنظیمات عکس‌ها و نسخه‌های خروجی");
+        Row(motion,Action("زیرنویس متحرک",Animated),motif,Action("طرح مذهبی",()=>DrawPoster(true)),Action("دستیار صوتی",Voice));
+        Row(ToolUi.Label("دستیار با کلیک ۶ ثانیه گوش می‌دهد. بگویید «این عکس‌ها را برای ایتا آماده کن»، «پوستر»، «کلیپ»، «گزارش» یا «زیرنویس»."));
+        int editStart=body.Children.Count;
+        Label("تنظیمات عکس و خروجی");
         Row(ToolUi.Label("نور "),light,ToolUi.Label("  اشباع "),color,ToolUi.Label("  عرض  "),width,Action("ویرایش گروهی",()=>Batch(false)),Action("محو حساس",()=>Batch(true)));
         body.Children.Add(ToolUi.Label("محو خودکار چهره، پلاک و نوشته‌های حساس احتمالی است. پیش از اشتراک، هر خروجی را بررسی کنید. تغییر نام و آرشیو روی کپی انجام می‌شود.",12,ToolUi.Muted));
         Row(Action("نام‌گذاری محتوایی",()=>Organize(false)),Action("آرشیو رویداد و تاریخ",()=>Organize(true)),query,Action("جست‌وجو در محتوا",Search));
-        Label("۳  ·  متن قابل ویرایش برای گزارش، خبر و ارسال");
+        int textStart=body.Children.Count;
+        Label("متن و نتایج · قابل ویرایش");
         result.Height=190;result.AcceptsReturn=true;result.TextWrapping=TextWrapping.Wrap;result.VerticalScrollBarVisibility=ScrollBarVisibility.Auto;body.Children.Add(result);
+        int sendStart=body.Children.Count;
         Row(Action("ذخیرهٔ متن",async()=>await File.WriteAllTextAsync(Path.Combine(Output(),"draft-"+Guid.NewGuid().ToString("N")[..8]+".txt"),result.Text,Token)),
             ToolUi.Button("کپی",false,(_,_)=>{if(result.Text.Length>0)Clipboard.SetText(result.Text);}),network,ToolUi.Label("شناسه کانال "),channel,ToolUi.Label(" توکن "),secret);
         Row(Action("پیش‌نمایش و ارسال متن",Send),ToolUi.Label("توکن در فایل ذخیره نمی‌شود. برای ایتا از توکن ایتایار استفاده کنید."));
-        Label("۴  ·  مرکز مدل‌ها و توان دستگاه");
+        PublishPanel();
+        int modelStart=body.Children.Count;
+        Label("مدل‌ها و توان دستگاه");
         var models=ToolUi.Combo(["حذف پس‌زمینه","حذف شیء","گفتار فارسی","مدل محلی انتخابی Ollama"],0,220);
-        Row(models,Action("وضعیت و حجم",Inventory),Action("دانلود",()=>Manage(models.SelectedIndex,false)),Action("حذف",()=>Manage(models.SelectedIndex,true)),
+        Row(models,Action("وضعیت و حجم",Inventory),Action("دریافت یا به‌روزرسانی",()=>Manage(models.SelectedIndex,false)),Action("حذف",()=>Manage(models.SelectedIndex,true)),
             ToolUi.Button("مدل‌های ترمیم",false,(_,_)=>PhotoRestoreWindow.Pick()));
         body.Children.Add(ToolUi.Label("برای تولید متن و تحلیل تصویری، Ollama و مدل بینایی محلی لازم است. برای جست‌وجوی عکس و PDF، مؤلفهٔ تشخیص متن ویندوز را نصب کنید.",12,ToolUi.Muted));
+        var chosen=ToolUi.Input(model.Text,210);
+        chosen.FlowDirection=FlowDirection.LeftToRight;
+        chosen.TextChanged+=(_,_)=>model.Text=chosen.Text;
+        model.TextChanged+=(_,_)=>{if(chosen.Text!=model.Text)chosen.Text=model.Text;};
+        Row(ToolUi.Label("مدل بینایی محلی  "),chosen,Action("نصب یا بررسی موتور",()=>SmartHub.Prepare(this,model.Text,Token,x=>status.Text=x)));
+        Row(Action("دریافت FFmpeg",async()=>{
+            if(!Confirm("بستهٔ پردازش صوت و ویدیو دریافت شود؟"))return;
+            var download=await FfmpegManager.DownloadFfmpegAsync(null,Token);status.Text=download.Message;
+        }));
+        int planStart=body.Children.Count;
+        Planner();
+        string[] labels=["مراسم و سخنرانی","فایل و جست‌وجو","انتشار","مدل‌ها","تقویم و پروژه"];
+        string[] tips=["فایل‌ها را انتخاب کنید. برای خبر و پوستر عنوان و توضیح بنویسید. متن را پیش از انتشار بازبینی کنید.",
+            "ویرایش و آرشیو روی کپی انجام می‌شود. برای جست‌وجو، عبارت را در کادر کنار دکمهٔ جست‌وجو بنویسید.",
+            "پیش‌نویس را بازبینی کنید. ارسال متن به کانال یا ثبت پیش‌نویس همراه با تصاویر در وردپرس به تأیید شما نیاز دارد.",
+            "مدل را انتخاب کنید. برای کپشن و گزارش، مدل محلی Ollama و برای سخنرانی مدل گفتار فارسی را دریافت کنید.","مناسبت را انتخاب کنید و ایده بگیرید. برای ذخیرهٔ آثار، فایل‌ها و گزینهٔ کپی را انتخاب کنید. نتیجه در کادر متن بالا ظاهر می‌شود."];
+        string draft="";
+        int current=-1;
+        void Page(int index){
+            if(current==3&&index!=3)result.Text=draft;
+            if(index==3&&current!=3){draft=result.Text;result.Clear();}
+            current=index;guide.Text=tips[index];
+            for(int i=3;i<body.Children.Count;i++){
+                bool show=i<eventStart?index!=3:i<editStart?index==0:i<textStart?index==1:i<sendStart?true:i<modelStart?index==2:i<planStart?index==3:index==4;
+                body.Children[i].Visibility=show?Visibility.Visible:Visibility.Collapsed;
+            }
+            for(int i=0;i<labels.Length;i++)((Button)nav.Children[i]).Background=i==index?ToolUi.Accent:ToolUi.SurfaceHi;
+            if(index!=2){secret.Clear();password.Clear();}
+        }
+        foreach(int i in Enumerable.Range(0,labels.Length))nav.Children.Add(ToolUi.Button(labels[i],false,(_,_)=>Page(i)));
+        nav.Children.Add(ToolUi.Button("میان‌برها",false,(_,_)=>SmartHub.Shortcuts(this)));
+        nav.Children.Add(ToolUi.Button("استودیوی عکس",false,(_,_)=>PhotoStudio.Open(files.Where(RePixel.Supports).ToArray())));
+        Page(Array.IndexOf(SmartHub.Events,tool) switch {12=>3,11 or 13=>2,16 or 18=>4,>=6 and <=10=>1,_=>0});
+        if(initial?.Length>0)SetFiles(initial);
+        if(tool.Length>0)SmartHub.FocusTool(this,body,tool);
     }
 
     string[] Photos()
@@ -144,6 +203,7 @@ internal sealed class EventStudio : Window
     async Task<string> ReadText(string f)
     {
         string ext=Path.GetExtension(f).ToLowerInvariant();
+        if(ext==".txt"&&new FileInfo(f).Length>16000000)throw new IOException("متن بزرگ‌تر از ۱۶ مگابایت است.");
         if(ext==".txt")return await File.ReadAllTextAsync(f,Token);
         if(ext==".docx"){
             using var zip=ZipFile.OpenRead(f);var entry=zip.GetEntry("word/document.xml");
@@ -213,16 +273,43 @@ internal sealed class EventStudio : Window
         double k=Math.Min(.18*w/icon.PixelWidth,.14*h/icon.PixelHeight);
         dc.DrawImage(icon,new Rect(.04*w,.04*h,k*icon.PixelWidth,k*icon.PixelHeight));
     }
-    Task Poster()
+    Task Poster()=>DrawPoster(false);
+    async Task DrawPoster(bool graphic)
     {
         if(title.Text.Trim().Length==0)throw new IOException("عنوان مراسم را بنویسید.");
+        BitmapSource? cut=null;
+        if(graphic){
+            if(list.SelectedItem is not string path||!RePixel.Supports(path))throw new IOException("یک عکس انتخاب کنید.");
+            if(!File.Exists(PhotoEngine.Model(false))){
+                if(!Confirm("مدل حذف پس‌زمینه دریافت شود؟"))throw new OperationCanceledException();
+                await PhotoEngine.Fetch(false,Token);
+            }
+            cut=await Task.Run(()=>{
+                var src=PhotoStats.Read(path,1080);
+                var px=PhotoStats.Pixels(src);
+                PhotoEngine.Edit(px,src.PixelWidth,src.PixelHeight,null,Token);
+                var img=BitmapSource.Create(src.PixelWidth,src.PixelHeight,96,96,PixelFormats.Bgra32,null,px,src.PixelWidth*4);
+                img.Freeze();return img;
+            },Token);
+        }
         const int w=1080,h=1350;
         var v=new DrawingVisual();
         using(var dc=v.RenderOpen()){
             var baseColor=new[]{Color.FromRgb(6,63,59),Color.FromRgb(48,33,90),Color.FromRgb(14,48,98)}[theme.SelectedIndex];
+            if(graphic)baseColor=new[]{Color.FromRgb(4,70,78),Color.FromRgb(38,9,16),Color.FromRgb(73,45,11)}[motif.SelectedIndex];
             dc.DrawRectangle(new SolidColorBrush(baseColor),null,new Rect(0,0,w,h));
             string? f=list.SelectedItem as string;
-            if(f!=null&&RePixel.Supports(f))dc.DrawRectangle(new ImageBrush(PhotoStats.Read(f,1280)){Stretch=Stretch.UniformToFill},null,new Rect(0,0,w,780));
+            if(cut!=null){
+                dc.DrawEllipse(new RadialGradientBrush(new[]{Colors.Turquoise,Colors.Crimson,Colors.Gold}[motif.SelectedIndex],baseColor),null,new Point(540,425),488,398);
+                for(int i=0;i<8;i++){
+                    dc.PushTransform(new RotateTransform(i*11.25,540,435));
+                    dc.DrawRectangle(null,new Pen(ToolUi.Gold,1.8),new Rect(264,159,552,552));dc.Pop();
+                }
+                var arch=Geometry.Parse("M 125,745 L 125,382 Q 125,210 540,56 Q 955,210 955,382 L 955,745");
+                dc.DrawGeometry(null,new Pen(ToolUi.Gold,5),arch);
+                double scale=Math.Min(850d/cut.PixelWidth,670d/cut.PixelHeight);
+                dc.DrawImage(cut,new Rect((w-cut.PixelWidth*scale)/2,764-cut.PixelHeight*scale,cut.PixelWidth*scale,cut.PixelHeight*scale));
+            }else if(f!=null&&RePixel.Supports(f))dc.DrawRectangle(new ImageBrush(PhotoStats.Read(f,1280)){Stretch=Stretch.UniformToFill},null,new Rect(0,0,w,780));
             dc.DrawRectangle(new LinearGradientBrush(Colors.Transparent,baseColor,90),null,new Rect(0,330,w,450));
             dc.DrawRectangle(null,new Pen(ToolUi.Gold,4),new Rect(32,32,w-64,h-64));
             void Text(string s,int y,int size,int limit,Brush brush){
@@ -233,7 +320,7 @@ internal sealed class EventStudio : Window
             Text(title.Text,740,67,220,ToolUi.Gold);Text(details.Text,975,37,280,Brushes.White);DrawLogo(dc,w,h);
         }
         var image=new RenderTargetBitmap(w,h,96,96,PixelFormats.Pbgra32);image.Render(v);
-        string dest=Path.Combine(Output(),"poster-"+Guid.NewGuid().ToString("N")[..6]+".png");SavePng(image,dest);ShellActions.RevealInExplorer(dest);return Task.CompletedTask;
+        string dest=Path.Combine(Output(),"poster-"+Guid.NewGuid().ToString("N")[..6]+".png");SavePng(image,dest);ShellActions.RevealInExplorer(dest);
     }
     async Task Edit(string file,string dest,bool privacy)
     {
@@ -350,12 +437,13 @@ internal sealed class EventStudio : Window
         result.Text=string.Join("\n",notes);await News();
         await File.WriteAllTextAsync(Path.Combine(dir,"news.txt"),result.Text,Token);
         await File.WriteAllTextAsync(Path.Combine(dir,"index.html"),"<!doctype html><html lang='fa' dir='rtl'><meta charset='utf-8'><meta name='viewport' content='width=device-width'><title>گزارش</title><article style='margin:auto;max-width:840px;font:18px/2 Tahoma'><h1>"+System.Net.WebUtility.HtmlEncode(title.Text)+"</h1><p style='white-space:pre-wrap'>"+System.Net.WebUtility.HtmlEncode(result.Text)+"</p>"+string.Concat(prepared.Select(p=>"<img style='width:100%' alt='' src='"+Path.GetFileName(p)+"'>"))+"</article></html>",Token);
+        if(Confirm("تصاویر منتخب گزارش جایگزین فهرست فعلی برای ثبت در وردپرس شوند؟ فایل‌های اصلی تغییر نمی‌کنند."))SetFiles(prepared.ToArray());
         status.Text="گزارش و تصاویر آمادهٔ بازبینی‌اند. کلیپ در پوشهٔ خروجی است.";ShellActions.OpenPath(dir);
     }
     async Task Send()
     {
         bool tg=network.SelectedIndex==0;string id=channel.Text.Trim(),key=secret.Password.Trim(),text=result.Text.Trim();
-        if(id.Length==0||text.Length==0||text.Length>4096||key.Length<5||!key.All(c=>char.IsAsciiLetterOrDigit(c)||":_-".Contains(c)))throw new IOException("شناسه، توکن و متن حداکثر ۴۰۹۶ حرفی را بررسی کنید.");
+        if(id.Length==0||id.Length>100||!id.All(c=>char.IsAsciiLetterOrDigit(c)||"@_-".Contains(c))||text.Length==0||text.Length>4096||key.Length<5||!key.All(c=>char.IsAsciiLetterOrDigit(c)||":_-".Contains(c)))throw new IOException("شناسه، توکن و متن حداکثر ۴۰۹۶ حرفی را بررسی کنید.");
         var dialog=new Window{Owner=this,Width=540,Height=490,WindowStartupLocation=WindowStartupLocation.CenterOwner,Title="تأیید انتشار واقعی"};ToolUi.Style(dialog);
         var panel=new DockPanel{Margin=new Thickness(18)};dialog.Content=panel;
         var dest=ToolUi.Label($"{network.SelectedItem} · {id}",18,ToolUi.Gold);DockPanel.SetDock(dest,Dock.Top);panel.Children.Add(dest);
@@ -391,8 +479,10 @@ internal sealed class EventStudio : Window
     async Task Manage(int index,bool delete)
     {
         string name=index switch{0=>"U²-Net",1=>"LaMa",2=>"گفتار فارسی",_=>Model()};
-        if(!Confirm((delete?"حذف مدل از دستگاه":"دریافت مدل از اینترنت")+" · "+name+(index==3?"\nاین مدل بین برنامه‌های Ollama مشترک است و ممکن است چند گیگابایت باشد.":"")))throw new OperationCanceledException();
-        if(index<2){
+        if(index==3)name=SmartHub.LocalModel(name);
+        if((index!=3||delete)&&!Confirm((delete?"حذف مدل از دستگاه":"دریافت مدل از اینترنت")+" · "+name+(index==3?"\nاین مدل بین برنامه‌های Ollama مشترک است و ممکن است چند گیگابایت باشد.":"")))throw new OperationCanceledException();
+        if(index==3&&!delete){await SmartHub.Prepare(this,name,Token,x=>status.Text=x,true);}
+        else if(index<2){
             if(delete)File.Delete(PhotoEngine.Model(index==1));
             else await PhotoEngine.Fetch(index==1,Token);
         }else if(index==2){
