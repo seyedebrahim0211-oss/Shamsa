@@ -332,7 +332,7 @@ public sealed class MediaToolsSettingsWindow : Window
             OcrService.PersianAvailable ? ToolUi.Success : ToolUi.Muted));
 
         panel.Children.Add(Header("آینهٔ به‌روزرسانی"));
-        panel.Children.Add(ToolUi.Label("اگر گیت‌هاب در شبکهٔ شما کند یا مسدود است، آدرس HTTPS پوشه‌ای را بدهید که فایل‌های update.json، SHA256SUMS.txt، SHA256SUMS.txt.sig و فایل‌های نصب یک انتشار در آن کپی شده‌اند. " +
+        panel.Children.Add(ToolUi.Label("اگر سرور اصلی در شبکهٔ شما کند یا مسدود است، آدرس HTTPS پوشه‌ای را بدهید که فایل‌های update.json، SHA256SUMS.txt، SHA256SUMS.txt.sig و فایل‌های نصب یک انتشار در آن کپی شده‌اند. " +
             "فایل نصب همیشه با هش SHA-256 بررسی می‌شود و اگر برنامهٔ فعلی امضای دیجیتال داشته باشد، امضای نسخهٔ جدید هم باید با آن یکی باشد.", 12, ToolUi.Muted));
         var mirror = ToolUi.Input(s.UpdateMirrorUrl);
         mirror.FlowDirection = FlowDirection.LeftToRight;
@@ -342,7 +342,7 @@ public sealed class MediaToolsSettingsWindow : Window
             string url = mirror.Text.Trim();
             if (url.Length > 0 && !UpdateService.IsValidMirror(url)) { mirrorStatus.Text = "آدرس باید با https:// شروع شود."; mirrorStatus.Foreground = ToolUi.Danger; return; }
             SettingsService.Update(st => st.UpdateMirrorUrl = url.TrimEnd('/'));
-            mirrorStatus.Text = url.Length == 0 ? "آینه حذف شد؛ فقط گیت‌هاب استفاده می‌شود." : "ذخیره شد.";
+            mirrorStatus.Text = url.Length == 0 ? "آینه حذف شد؛ فقط سرور اصلی استفاده می‌شود." : "ذخیره شد.";
             mirrorStatus.Foreground = ToolUi.Success;
         });
         panel.Children.Add(ToolUi.Row("آدرس", mirror, 60));
