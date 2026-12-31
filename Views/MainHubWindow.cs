@@ -955,7 +955,7 @@ public sealed class MainHubWindow : Window
         stack.Children.Add(q);
         var phone = HubCardPanel(out var pb, "ارسال و دریافت با گوشی", "فقط در شبکهٔ خانگی یا کاری مطمئن استفاده کنید؛ ذخیرهٔ هر فایل دریافتی تأیید شما را می‌خواهد.");
         var row = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
-        row.Children.Add(ActionButton("ارسال فایل به گوشی", "\uE8EA", PhoneWindow.Pick, "GoldButton"));
+        row.Children.Add(ActionButton("ارسال محلی · LocalSend یا QR", "\uE8EA", PhoneWindow.Pick, "GoldButton"));
         row.Children.Add(ActionButton("دریافت از گوشی", "\uE896", PhoneWindow.Receive));
         pb.Children.Add(row);
         phone.Margin = new Thickness(0, 0, 0, 12);
@@ -993,7 +993,8 @@ public sealed class MainHubWindow : Window
         root.Children.Add(quickTitle);
         var quick = new WrapPanel { Margin = new Thickness(0, 0, 0, 14) };
         quick.Children.Add(ActionButton("اسکرین‌شات", "\uE722", () => RecorderFeature.TakeScreenshot(), "AccentButton"));
-        quick.Children.Add(ActionButton("ارسال به گوشی", "\uE8EA", PhoneWindow.Pick));
+        quick.Children.Add(ActionButton("استودیوی هوشمند عکس", "\uE790", PhotoStudio.Pick));
+        quick.Children.Add(ActionButton("ارسال محلی · LocalSend", "\uE8EA", PhoneWindow.Pick));
         quick.Children.Add(ActionButton("دریافت از گوشی", "\uE896", PhoneWindow.Receive));
         quick.Children.Add(ActionButton("دستور کار خودکار", "\uE8FD", () => Navigate("files.flows")));
         quick.Children.Add(ActionButton("کاور ویدیو", "\uE8B2", VideoCoverWindow.Pick));
